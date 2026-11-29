@@ -30,12 +30,19 @@ class QuickAddController extends Controller
         $amounts = $balances->forUser($user);
 
         // Cobros y pagos pendientes cercanos: si lo que se apunta es uno de
-        // ellos, se confirma ese en lugar de crear otro (no se duplica).
+        // ellos, se confirma ese en lugar de crear otro (no se duplica). Los
+        // ingresos se buscan más adelante: un adelanto de la nómina llega
+        // semanas antes y se descuenta de ella.
         $pending = Transaction::query()->ownedBy($user)
             ->where('status', TransactionStatus::Planned->value)
             ->whereNull('voided_at')
             ->whereIn('kind', [TransactionKind::Income->value, TransactionKind::Expense->value])
-            ->where('occurred_on', '>=', $today->subDays(20)->toDateString())->where('occurred_on', '<', $today->addDays(11)->toDateString())
+            ->where('occurred_on', '>=', $today->subDays(20)->toDateString())
+            ->where(fn ($q) => $q
+                ->where('occurred_on', '<', $today->addDays(11)->toDateString())
+                ->orWhere(fn ($q) => $q
+                    ->where('kind', TransactionKind::Income->value)
+                    ->where('occurred_on', '<', $today->addDays(46)->toDateString())))
             ->orderBy('occurred_on')
             ->get()
             ->map(fn (Transaction $t) => [

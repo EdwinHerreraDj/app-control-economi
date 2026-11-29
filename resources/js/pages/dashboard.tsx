@@ -873,7 +873,6 @@ export default function Dashboard({
                         </Link>
                     </Card>
                 )}
-
             </div>
 
             <ConfirmPendingSheet

@@ -161,12 +161,19 @@ export function matchPending(
                 amount !== null &&
                 expected > 0 &&
                 Math.abs(amount - expected) <= expected * 0.3;
+            // En los ingresos, menos de lo esperado puede ser una parte o un
+            // adelanto de ese ingreso (se descuenta de lo que falta).
+            const partOfIncome =
+                kind === 'income' &&
+                amount !== null &&
+                amount > 0 &&
+                amount < expected;
 
             return (
                 similarName ||
                 (categoryId !== null &&
                     item.category_id === categoryId &&
-                    closeAmount)
+                    (closeAmount || partOfIncome))
             );
         }) ?? null
     );

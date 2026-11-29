@@ -37,6 +37,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useFormat } from '@/hooks/use-format';
 import { amountForInput, normalizeAmount } from '@/lib/amount';
 import { cn } from '@/lib/utils';
+import { fromMinor, toMinor } from '@/offline/money';
 import { newUuid } from '@/offline/storage';
 import { index as paymentsIndex } from '@/routes/payments';
 import { data as quickAddData } from '@/routes/quick-add';
@@ -286,6 +287,23 @@ function QuickEntry({
         );
     };
 
+    // Un ingreso con menos de lo esperado: una parte o un adelanto de él.
+    const decimals = format.preferences.currency_decimals ?? 2;
+    const partial =
+        match !== null &&
+        !isExpense &&
+        numeric !== null &&
+        numeric > 0 &&
+        toMinor(normalized, decimals) < toMinor(match.amount, decimals);
+    const remaining =
+        match && partial
+            ? fromMinor(
+                  toMinor(match.amount, decimals) -
+                      toMinor(normalized, decimals),
+                  decimals,
+              )
+            : null;
+
     const confirmMatch = () => {
         if (!match) {
             return;
@@ -298,6 +316,7 @@ function QuickEntry({
                 amount: numeric !== null ? normalized : null,
                 occurred_on: date,
                 account_id: accountId,
+                partial,
             },
             done,
         );
@@ -392,11 +411,23 @@ function QuickEntry({
             </div>
             {match && (
                 <div className="rounded-xl border border-primary/40 bg-primary/5 p-3 text-sm">
-                    <p>
-                        ¿Es tu <strong>{match.concept}</strong> del{' '}
-                        {format.day(match.date)} ({format.money(match.amount)})?
-                        Lo tenías como pendiente.
-                    </p>
+                    {partial && remaining !== null ? (
+                        <p>
+                            ¿Es una parte o un adelanto de tu{' '}
+                            <strong>{match.concept}</strong> del{' '}
+                            {format.day(match.date)} (
+                            {format.money(match.amount)})? Te quedarían{' '}
+                            <strong>{format.money(remaining)}</strong> por
+                            cobrar.
+                        </p>
+                    ) : (
+                        <p>
+                            ¿Es tu <strong>{match.concept}</strong> del{' '}
+                            {format.day(match.date)} (
+                            {format.money(match.amount)})? Lo tenías como
+                            pendiente.
+                        </p>
+                    )}
                     <div className="mt-2 flex flex-wrap gap-2">
                         <Button
                             type="button"
@@ -404,7 +435,7 @@ function QuickEntry({
                             onClick={confirmMatch}
                             disabled={saving}
                         >
-                            Sí, es ese
+                            {partial ? 'Sí, es una parte' : 'Sí, es ese'}
                         </Button>
                         <Button
                             type="button"
@@ -412,7 +443,9 @@ function QuickEntry({
                             variant="ghost"
                             onClick={() => setDismissed(match.id)}
                         >
-                            No, es otra cosa
+                            {partial
+                                ? 'No, es otro ingreso'
+                                : 'No, es otra cosa'}
                         </Button>
                     </div>
                 </div>

@@ -17,6 +17,7 @@ use App\Models\Transaction;
 use App\Models\User;
 use App\Rules\MoneyAmount;
 use App\Support\Money;
+use App\Support\MoneyFormatter;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -144,14 +145,24 @@ class TransactionController extends Controller
             'amount' => ['nullable', new MoneyAmount((string) $user->currency)],
             'occurred_on' => ['nullable', 'date_format:Y-m-d'],
             'account_id' => ['nullable', 'integer', Rule::exists('accounts', 'id')->where('user_id', $user->id)],
+            'partial' => ['nullable', 'boolean'],
         ], [], ['amount' => 'importe', 'occurred_on' => 'fecha', 'account_id' => 'cuenta']);
 
-        $record->confirmWith(
-            $transaction,
-            isset($validated['amount']) ? Money::toMinor((string) $validated['amount'], (string) $user->currency) : null,
-            isset($validated['occurred_on']) ? CarbonImmutable::parse($validated['occurred_on']) : null,
-            isset($validated['account_id']) ? Account::query()->ownedBy($user)->whereKey((int) $validated['account_id'])->firstOrFail() : null,
-        );
+        $amount = isset($validated['amount']) ? Money::toMinor((string) $validated['amount'], (string) $user->currency) : null;
+        $on = isset($validated['occurred_on']) ? CarbonImmutable::parse($validated['occurred_on']) : null;
+        $account = isset($validated['account_id']) ? Account::query()->ownedBy($user)->whereKey((int) $validated['account_id'])->firstOrFail() : null;
+
+        // Una parte o un adelanto de un ingreso: lo cobrado suma ya y lo
+        // previsto se queda solo con lo que falta.
+        if (($validated['partial'] ?? false) && $amount !== null && $amount < $transaction->amount
+            && $transaction->kind === TransactionKind::Income && $transaction->status === TransactionStatus::Planned) {
+            $remaining = $record->receivePart($transaction, $amount, $on, $account);
+            $this->toast('¡Apuntado! Te quedan '.MoneyFormatter::for($user)->money($remaining, $transaction->currency).' por cobrar de '.$transaction->concept.'.');
+
+            return back();
+        }
+
+        $record->confirmWith($transaction, $amount, $on, $account);
 
         $this->toast($transaction->kind === TransactionKind::Income ? '¡Hecho! Lo hemos sumado a tu dinero.' : '¡Hecho! Lo hemos restado de tu dinero.');
 

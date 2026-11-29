@@ -145,6 +145,13 @@ function ConfirmPendingForm({
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [saving, setSaving] = useState(false);
     const isIncome = kind === 'income';
+    const decimals = amount.format.preferences.currency_decimals ?? 2;
+    const expectedCents = toMinor(item.amount, decimals);
+    const gotCents = amount.valid ? toMinor(amount.normalized, decimals) : 0;
+    // Menos de lo esperado en un ingreso: ¿una parte (o un adelanto) o todo?
+    const canBePart = isIncome && gotCents > 0 && gotCents < expectedCents;
+    const [isPart, setIsPart] = useState(true);
+    const remaining = fromMinor(expectedCents - gotCents, decimals);
 
     return (
         <form
@@ -158,6 +165,7 @@ function ConfirmPendingForm({
                         amount: amount.normalized,
                         occurred_on: date,
                         account_id: accountId,
+                        partial: canBePart && isPart,
                     },
                     {
                         preserveScroll: true,
@@ -174,7 +182,9 @@ function ConfirmPendingForm({
             <DialogDescription>
                 {item.variable
                     ? 'Este importe cambia cada vez: pon lo que te han cobrado de verdad.'
-                    : 'Comprueba el importe y la fecha. Al guardarlo, se descuenta de tu dinero.'}
+                    : isIncome
+                      ? 'Comprueba el importe y la fecha. Al guardarlo, se suma a tu dinero.'
+                      : 'Comprueba el importe y la fecha. Al guardarlo, se descuenta de tu dinero.'}
             </DialogDescription>
 
             <div className="grid gap-2">
@@ -193,6 +203,47 @@ function ConfirmPendingForm({
                 />
                 <InputError message={errors.amount} />
             </div>
+
+            {canBePart && (
+                <fieldset className="grid gap-2 rounded-xl border border-primary/40 bg-primary/5 p-3">
+                    <legend className="sr-only">
+                        ¿Es todo o solo una parte?
+                    </legend>
+                    {[
+                        {
+                            value: true,
+                            label: 'Es una parte o un adelanto',
+                            hint: `Aún te quedarán ${amount.format.money(remaining)} por cobrar.`,
+                        },
+                        {
+                            value: false,
+                            label: 'Es todo lo de esta vez',
+                            hint: 'Ya no esperas cobrar más de este ingreso.',
+                        },
+                    ].map((option) => (
+                        <label
+                            key={String(option.value)}
+                            className="flex cursor-pointer items-start gap-3 rounded-lg p-2 hover:bg-muted"
+                        >
+                            <input
+                                type="radio"
+                                name="pay-part"
+                                checked={isPart === option.value}
+                                onChange={() => setIsPart(option.value)}
+                                className="mt-1 size-4 accent-primary"
+                            />
+                            <span>
+                                <span className="block font-medium">
+                                    {option.label}
+                                </span>
+                                <span className="block text-sm text-muted-foreground">
+                                    {option.hint}
+                                </span>
+                            </span>
+                        </label>
+                    ))}
+                </fieldset>
+            )}
 
             <div className="grid gap-2">
                 <Label htmlFor="pay-date">¿Cuándo?</Label>

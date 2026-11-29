@@ -526,3 +526,78 @@ test('between the 1st and payday the current month is the one being covered', fu
             'start' => '2026-12-01', 'end' => '2026-12-31', 'in_progress' => true, 'incomes' => '1400.00',
         ]);
 });
+
+test('an advance or part of the salary counts now and is taken off what is still to come', function () {
+    $this->actingAs($this->user)->post(route('setup.money'), ['bank' => '300']);
+    $this->post(route('setup.incomes'), ['items' => [
+        ['concept' => 'Nómina', 'amount' => '1500', 'frequency' => 'monthly', 'next_on' => '2026-11-25'],
+    ]]);
+    $salary = pendingOf('Nómina');
+
+    // Adelanto de 400 € hoy: entra ya y la nómina del 25 se queda en 1.100 €.
+    $this->post(route('transactions.confirm', $salary), ['amount' => '400', 'occurred_on' => '2026-11-11', 'partial' => true])
+        ->assertSessionHasNoErrors();
+
+    $salary->refresh();
+    $summary = overview();
+    expect($salary->status)->toBe(TransactionStatus::Planned)
+        ->and($salary->amount)->toBe(110000)
+        ->and($summary['available'])->toBe('700.00')
+        ->and($summary['next_cycle']['incomes'])->toBe('1100.00')
+        ->and($summary['until_payday']['left'])->toBe('700.00')
+        ->and(Transaction::query()->where('status', 'confirmed')->where('concept', 'Nómina')->sole()->amount)->toBe(40000);
+
+    // El resto llega el día 25: la nómina queda cobrada entera, sin duplicados.
+    $this->travelTo(CarbonImmutable::parse('2026-11-25 10:00:00', 'Europe/Madrid'));
+    $this->post(route('transactions.confirm', $salary), ['amount' => '1100', 'partial' => true])->assertSessionHasNoErrors();
+
+    $rule = RecurringRule::query()->sole();
+    app(RecurringGenerator::class)->generate($rule);
+
+    expect($salary->refresh()->status)->toBe(TransactionStatus::Confirmed)
+        ->and(overview()['available'])->toBe('1800.00')
+        ->and(Transaction::query()->where('recurring_rule_id', $rule->id)->whereDate('occurrence_on', '2026-11-25')->count())->toBe(1);
+});
+
+test('receiving less without saying it is a part closes the income with that amount', function () {
+    $this->actingAs($this->user)->post(route('setup.money'), ['bank' => '0']);
+    $this->post(route('setup.incomes'), ['items' => [
+        ['concept' => 'Nómina', 'amount' => '1500', 'frequency' => 'monthly', 'next_on' => '2026-11-11'],
+    ]]);
+    $salary = pendingOf('Nómina');
+
+    $this->post(route('transactions.confirm', $salary), ['amount' => '1450', 'partial' => false])->assertSessionHasNoErrors();
+
+    expect($salary->refresh()->status)->toBe(TransactionStatus::Confirmed)
+        ->and($salary->amount)->toBe(145000)
+        ->and(overview()['available'])->toBe('1450.00');
+});
+
+test('a part of someone else income cannot be recorded', function () {
+    $this->actingAs($this->user)->post(route('setup.money'), ['bank' => '0']);
+    $this->post(route('setup.incomes'), ['items' => [
+        ['concept' => 'Nómina', 'amount' => '1500', 'frequency' => 'monthly', 'next_on' => '2026-11-25'],
+    ]]);
+    $salary = pendingOf('Nómina');
+
+    $other = User::factory()->create();
+    $this->actingAs($other)->post(route('transactions.confirm', $salary), ['amount' => '100', 'partial' => true])
+        ->assertNotFound();
+
+    expect($salary->refresh()->amount)->toBe(150000)
+        ->and(Transaction::query()->where('status', 'confirmed')->count())->toBe(0);
+});
+
+test('the quick form offers incomes due in the coming weeks so an advance can be matched', function () {
+    $this->actingAs($this->user)->post(route('setup.money'), ['bank' => '0']);
+    $this->post(route('setup.incomes'), ['items' => [
+        ['concept' => 'Nómina', 'amount' => '1500', 'frequency' => 'monthly', 'next_on' => '2026-12-01'],
+    ]]);
+    $this->post(route('setup.payments'), ['items' => [
+        ['concept' => 'Alquiler', 'amount' => '450', 'frequency' => 'monthly', 'next_on' => '2026-12-01'],
+    ]]);
+
+    $pending = collect($this->getJson(route('quick-add.data'))->assertOk()->json('pending'));
+
+    expect($pending->pluck('concept')->all())->toContain('Nómina')->not->toContain('Alquiler');
+});

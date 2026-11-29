@@ -11,6 +11,7 @@ use App\Models\Category;
 use App\Models\Transaction;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -130,6 +131,59 @@ class RecordTransaction
             'account_id' => ($account ?? $transaction->account)->id,
             'currency' => ($account ?? $transaction->account)->currency,
         ]);
+    }
+
+    /**
+     * Cobro de una parte (o un adelanto) de un ingreso previsto: lo recibido
+     * se apunta como ingreso cobrado y lo previsto se reduce en ese importe,
+     * de modo que solo queda pendiente lo que falta por cobrar. Si con esta
+     * parte ya se completa, se confirma entero.
+     *
+     * Devuelve lo que queda por cobrar (0 si ya está completo).
+     */
+    public function receivePart(Transaction $planned, int $amount, ?CarbonImmutable $on = null, ?Account $account = null): int
+    {
+        $this->guardEditable($planned);
+
+        if ($planned->status === TransactionStatus::Confirmed) {
+            throw ValidationException::withMessages([
+                'transaction' => 'Este ingreso ya está cobrado entero.',
+            ]);
+        }
+
+        if ($amount >= $planned->amount) {
+            $this->confirmWith($planned, $amount, $on, $account);
+
+            return 0;
+        }
+
+        $target = $account ?? $planned->account;
+        if ($target->isNot($planned->account)) {
+            $this->guardAccount($target);
+        }
+
+        return DB::transaction(function () use ($planned, $amount, $on, $target): int {
+            $date = $planned->occurrence_on ?? $planned->occurred_on;
+
+            $part = new Transaction([
+                'kind' => $planned->kind,
+                'account_id' => $target->id,
+                'category_id' => $planned->category_id,
+                'amount' => $amount,
+                'currency' => $target->currency,
+                'occurred_on' => ($on ?? $planned->user->today())->toDateString(),
+                'status' => TransactionStatus::Confirmed,
+                'concept' => $planned->concept,
+                'notes' => 'Parte de '.$planned->concept.' del '.$date->format('d/m/Y'),
+            ]);
+            $part->user()->associate($planned->user);
+            $part->save();
+
+            $remaining = $planned->amount - $amount;
+            $planned->update(['amount' => $remaining]);
+
+            return $remaining;
+        });
     }
 
     /**
