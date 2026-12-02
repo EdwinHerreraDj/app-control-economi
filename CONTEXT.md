@@ -122,6 +122,8 @@ La previsión se organiza según el día de cobro del ingreso fijo principal (no
 
 Con los ingresos, la nómina (o cualquier cobro pendiente) no se apunta dos veces. Un ingreso de la misma categoría que un cobro pendiente, o uno sin categoría elegida con un importe parecido o mayor que el de un cobro habitual, pregunta: «¿Es tu Nómina del 1 de diciembre? Esperabas 1.400 €». Las respuestas son «Sí, he cobrado todo» (o «Sí, y he cobrado más (extras)», que la cierra con lo que llegó), «Es un adelanto o una parte» (suma ya y la nómina se queda con lo que falta) y «No, es otro ingreso distinto». «Guardar» hace lo elegido. Un adelanto pertenece al mes de su nómina aunque llegue antes.
 
+Con los gastos pasa igual. Si lo apuntado coincide con un pago pendiente, por el concepto o por la misma categoría con un importe parecido (±30 %), se pregunta «¿Es tu Alquiler del 30 de noviembre? Tenías previsto pagar 450 €». Las respuestas son «Sí, es ese pago» (o «aunque ha costado más/menos», que lo cierra con lo pagado), «Es solo una parte» (lo que falta sigue pendiente) y «No, es otro gasto distinto». Un gasto suelto de la misma categoría con otro importe no se confunde con el recibo. «Ya lo pagué» también admite pagar solo una parte, y esa parte cuenta en «Mis meses» como pago habitual.
+
 «Mis ahorros» mueve dinero entre la cuenta de ahorro y las demás: es una transferencia, no un gasto.
 
 ### Mis pagos

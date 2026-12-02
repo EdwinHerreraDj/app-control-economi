@@ -166,12 +166,12 @@ class RecordTransaction
     }
 
     /**
-     * Cobro de una parte (o un adelanto) de un ingreso previsto: lo recibido
-     * se apunta como ingreso cobrado y lo previsto se reduce en ese importe,
-     * de modo que solo queda pendiente lo que falta por cobrar. Si con esta
+     * Una parte de un cobro o pago previsto (o un adelanto de la nómina): lo
+     * recibido o pagado se apunta como hecho y lo previsto se reduce en ese
+     * importe, de modo que solo queda pendiente lo que falta. Si con esta
      * parte ya se completa, se confirma entero.
      *
-     * Devuelve lo que queda por cobrar (0 si ya está completo).
+     * Devuelve lo que queda pendiente (0 si ya está completo).
      */
     public function receivePart(Transaction $planned, int $amount, ?CarbonImmutable $on = null, ?Account $account = null): int
     {
@@ -179,7 +179,9 @@ class RecordTransaction
 
         if ($planned->status === TransactionStatus::Confirmed) {
             throw ValidationException::withMessages([
-                'transaction' => 'Este ingreso ya está cobrado entero.',
+                'transaction' => $planned->kind === TransactionKind::Income
+                    ? 'Este ingreso ya está cobrado entero.'
+                    : 'Este pago ya está pagado entero.',
             ]);
         }
 
@@ -210,6 +212,12 @@ class RecordTransaction
                 'status' => TransactionStatus::Confirmed,
                 'concept' => $planned->concept,
                 'notes' => 'Parte de '.$planned->concept.' del '.$date->format('d/m/Y'),
+                // Parte de un recibo habitual: en «Mis meses» cuenta como
+                // pago habitual, igual que el resto del recibo.
+                'nature' => $planned->nature,
+                'spending_type' => $planned->kind === TransactionKind::Expense && $planned->recurring_rule_id !== null
+                    ? SpendingType::Habitual
+                    : $planned->spending_type,
             ]);
             $part->user()->associate($planned->user);
             $part->save();

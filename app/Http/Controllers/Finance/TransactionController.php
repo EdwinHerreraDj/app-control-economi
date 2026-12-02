@@ -152,12 +152,13 @@ class TransactionController extends Controller
         $on = isset($validated['occurred_on']) ? CarbonImmutable::parse($validated['occurred_on']) : null;
         $account = isset($validated['account_id']) ? Account::query()->ownedBy($user)->whereKey((int) $validated['account_id'])->firstOrFail() : null;
 
-        // Una parte o un adelanto de un ingreso: lo cobrado suma ya y lo
-        // previsto se queda solo con lo que falta.
+        // Una parte (o un adelanto de la nómina): lo cobrado o pagado cuenta
+        // ya y lo previsto se queda solo con lo que falta.
         if (($validated['partial'] ?? false) && $amount !== null && $amount < $transaction->amount
-            && $transaction->kind === TransactionKind::Income && $transaction->status === TransactionStatus::Planned) {
+            && $transaction->status === TransactionStatus::Planned) {
             $remaining = $record->receivePart($transaction, $amount, $on, $account);
-            $this->toast('¡Apuntado! Te quedan '.MoneyFormatter::for($user)->money($remaining, $transaction->currency).' por cobrar de '.$transaction->concept.'.');
+            $this->toast('¡Apuntado! Te quedan '.MoneyFormatter::for($user)->money($remaining, $transaction->currency)
+                .($transaction->kind === TransactionKind::Income ? ' por cobrar de ' : ' por pagar de ').$transaction->concept.'.');
 
             return back();
         }

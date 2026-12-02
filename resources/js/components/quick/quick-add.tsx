@@ -222,9 +222,9 @@ function QuickEntry({
     const [spendingType, setSpendingType] = useState<string | null>(null);
     const [notes, setNotes] = useState('');
     const [showNotes, setShowNotes] = useState(false);
-    const [dismissed, setDismissed] = useState<number | null>(null);
-    // Ingreso que coincide con un cobro pendiente: ¿todo, una parte u otro?
-    const [incomeChoice, setIncomeChoice] = useState<{
+    // Coincide con un cobro o pago pendiente: ¿es ese (todo o una parte) u
+    // otro distinto?
+    const [matchChoice, setMatchChoice] = useState<{
         id: number;
         value: 'whole' | 'part' | 'other';
     } | null>(null);
@@ -242,27 +242,18 @@ function QuickEntry({
     const categoryId =
         chosenCategory ?? suggested ?? data.fallback[kind] ?? categories[0]?.id;
     const category = categories.find((c) => c.id === categoryId);
-    const match = useMemo(() => {
-        const found = matchPending(
-            data,
-            kind,
-            concept,
-            categoryId ?? null,
-            numeric,
-            chosenCategory !== null || suggested !== null,
-        );
-
-        return found && found.id !== dismissed ? found : null;
-    }, [
-        data,
-        kind,
-        concept,
-        categoryId,
-        numeric,
-        dismissed,
-        chosenCategory,
-        suggested,
-    ]);
+    const match = useMemo(
+        () =>
+            matchPending(
+                data,
+                kind,
+                concept,
+                categoryId ?? null,
+                numeric,
+                chosenCategory !== null || suggested !== null,
+            ),
+        [data, kind, concept, categoryId, numeric, chosenCategory, suggested],
+    );
 
     if (accountsForKind.length === 0 || categoryId === undefined) {
         return (
@@ -302,26 +293,24 @@ function QuickEntry({
         );
     };
 
-    // Un ingreso con menos de lo esperado puede ser una parte o un adelanto;
-    // con más, el cobro con extras. Todo en céntimos enteros.
+    // Menos de lo esperado puede ser una parte (o un adelanto de la nómina);
+    // más, la nómina con extras o un recibo que ha subido. Todo en céntimos.
     const decimals = format.preferences.currency_decimals ?? 2;
     const gotCents =
         numeric !== null && numeric > 0 ? toMinor(normalized, decimals) : null;
     const expectedCents = match ? toMinor(match.amount, decimals) : 0;
     const less = gotCents !== null && gotCents < expectedCents;
     const more = gotCents !== null && gotCents > expectedCents;
-    const incomeMatch = match !== null && !isExpense ? match : null;
-    // Lo elegido vale para ese cobro; si cambia la coincidencia, se vuelve a
-    // proponer: menos de lo esperado, una parte; si no, todo.
+    // Lo elegido vale para esa coincidencia; si cambia, se vuelve a proponer.
+    // En un ingreso con menos de lo esperado se propone una parte; en un
+    // gasto, que el recibo ha costado menos (la luz cambia cada mes).
     const picked =
-        incomeChoice && incomeChoice.id === incomeMatch?.id
-            ? incomeChoice.value
-            : null;
+        matchChoice && matchChoice.id === match?.id ? matchChoice.value : null;
     const choice =
         picked === 'part' && !less
             ? 'whole'
-            : (picked ?? (less ? 'part' : 'whole'));
-    const partial = incomeMatch !== null && choice === 'part';
+            : (picked ?? (less && !isExpense ? 'part' : 'whole'));
+    const partial = match !== null && choice === 'part';
     const difference =
         gotCents !== null
             ? fromMinor(Math.abs(expectedCents - gotCents), decimals)
@@ -351,9 +340,10 @@ function QuickEntry({
             onSubmit={(event) => {
                 event.preventDefault();
 
-                // El cobro pendiente (la nómina) se completa o se descuenta:
-                // no se apunta otro ingreso salvo que se diga que es otro.
-                if (incomeMatch && choice !== 'other') {
+                // Lo pendiente (la nómina, el alquiler) se completa o se
+                // descuenta: no se apunta otro movimiento salvo que se diga
+                // que es otro distinto.
+                if (match && choice !== 'other') {
                     confirmMatch();
                 } else {
                     save();
@@ -439,40 +429,53 @@ function QuickEntry({
                 </datalist>
                 <InputError message={errors.concept} />
             </div>
-            {incomeMatch && (
+            {match && (
                 <fieldset className="grid gap-1 rounded-xl border border-primary/40 bg-primary/5 p-3 text-sm">
                     <legend className="float-left mb-1 w-full font-medium">
-                        ¿Es tu {incomeMatch.concept} del{' '}
-                        {format.day(incomeMatch.date)}? Esperabas{' '}
-                        {format.money(incomeMatch.amount)}.
+                        ¿Es tu {match.concept} del {format.day(match.date)}?{' '}
+                        {isExpense ? 'Tenías previsto pagar' : 'Esperabas'}{' '}
+                        {format.money(match.amount)}.
                     </legend>
                     {(
                         [
                             {
                                 value: 'whole' as const,
-                                label: more
-                                    ? 'Sí, y he cobrado más (extras)'
-                                    : 'Sí, he cobrado todo',
+                                label: isExpense
+                                    ? more
+                                        ? 'Sí, aunque ha costado más'
+                                        : less
+                                          ? 'Sí, aunque ha costado menos'
+                                          : 'Sí, es ese pago'
+                                    : more
+                                      ? 'Sí, y he cobrado más (extras)'
+                                      : 'Sí, he cobrado todo',
                                 hint:
-                                    more && difference !== null
-                                        ? `${format.money(difference)} más de lo previsto: se apunta lo que te ha llegado.`
+                                    (more || (less && isExpense)) &&
+                                    difference !== null
+                                        ? `${format.money(difference)} ${more ? 'más' : 'menos'} de lo previsto: se apunta lo que ${isExpense ? 'has pagado' : 'te ha llegado'}.`
                                         : less
                                           ? 'Ya no esperas cobrar más de esta vez.'
-                                          : 'Se marca como cobrado y se suma a tu dinero.',
+                                          : isExpense
+                                            ? 'Se marca como pagado y se descuenta de tu dinero.'
+                                            : 'Se marca como cobrado y se suma a tu dinero.',
                             },
                             ...(less && difference !== null
                                 ? [
                                       {
                                           value: 'part' as const,
-                                          label: 'Es un adelanto o una parte',
-                                          hint: `Te quedarán ${format.money(difference)} por cobrar.`,
+                                          label: isExpense
+                                              ? 'Es solo una parte'
+                                              : 'Es un adelanto o una parte',
+                                          hint: `Te quedarán ${format.money(difference)} por ${isExpense ? 'pagar' : 'cobrar'}.`,
                                       },
                                   ]
                                 : []),
                             {
                                 value: 'other' as const,
-                                label: 'No, es otro ingreso distinto',
-                                hint: `Se apunta aparte y tu ${incomeMatch.concept} sigue pendiente.`,
+                                label: isExpense
+                                    ? 'No, es otro gasto distinto'
+                                    : 'No, es otro ingreso distinto',
+                                hint: `Se apunta aparte y tu ${match.concept} sigue pendiente.`,
                             },
                         ] satisfies {
                             value: 'whole' | 'part' | 'other';
@@ -486,11 +489,11 @@ function QuickEntry({
                         >
                             <input
                                 type="radio"
-                                name="income-match"
+                                name="pending-match"
                                 checked={choice === option.value}
                                 onChange={() =>
-                                    setIncomeChoice({
-                                        id: incomeMatch.id,
+                                    setMatchChoice({
+                                        id: match.id,
                                         value: option.value,
                                     })
                                 }
@@ -507,34 +510,6 @@ function QuickEntry({
                         </label>
                     ))}
                 </fieldset>
-            )}
-
-            {match && isExpense && (
-                <div className="rounded-xl border border-primary/40 bg-primary/5 p-3 text-sm">
-                    <p>
-                        ¿Es tu <strong>{match.concept}</strong> del{' '}
-                        {format.day(match.date)} ({format.money(match.amount)}
-                        )? Lo tenías como pendiente.
-                    </p>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                        <Button
-                            type="button"
-                            size="sm"
-                            onClick={confirmMatch}
-                            disabled={saving}
-                        >
-                            Sí, es ese
-                        </Button>
-                        <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => setDismissed(match.id)}
-                        >
-                            No, es otra cosa
-                        </Button>
-                    </div>
-                </div>
             )}
 
             <div className="grid gap-2">

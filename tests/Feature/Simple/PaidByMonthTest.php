@@ -4,6 +4,7 @@ use App\Actions\Finance\SeedDefaultCategories;
 use App\Enums\TransactionKind;
 use App\Enums\TransactionStatus;
 use App\Finance\MoneyOverview;
+use App\Finance\MonthSummary;
 use App\Models\Account;
 use App\Models\Transaction;
 use App\Models\User;
@@ -185,6 +186,42 @@ test('an advance belongs to the month of its salary', function () {
     $this->get(route('incomes.index'))->assertInertia(fn (Assert $page) => $page
         ->where('total', '1400.00')
         ->where('pending', '0.00'));
+});
+
+test('paying only part of a bill leaves the rest pending, in its month', function () {
+    $rent = planned('Alquiler', '2026-11-30');
+
+    $this->post(route('transactions.confirm', $rent), ['amount' => '200', 'occurred_on' => '2026-12-02', 'partial' => true])
+        ->assertSessionHasNoErrors();
+
+    $part = Transaction::query()->where('concept', 'Alquiler')->where('status', 'confirmed')->sole();
+    expect($rent->refresh()->status)->toBe(TransactionStatus::Planned)
+        ->and($rent->amount)->toBe(25000)
+        ->and($part->amount)->toBe(20000)
+        ->and($part->occurrence_on?->toDateString())->toBe('2026-11-30')
+        ->and(available())->toBe('800.00')
+        // En «Mis meses» cuenta como pago habitual, como el resto del recibo.
+        ->and(app(MonthSummary::class)->forMonth($this->user, CarbonImmutable::parse('2026-12-01'))['habitual'])->toBe('200.00');
+
+    $this->get(route('expenses.index', ['month' => '2026-11']))->assertInertia(fn (Assert $page) => $page
+        ->where('total', '200.00')
+        // Lo que falta del alquiler más internet, que sigue pendiente.
+        ->where('pending', '285.00'));
+
+    // El resto se paga después y el alquiler de noviembre queda completo.
+    $this->post(route('transactions.confirm', $rent), ['amount' => '250', 'partial' => true])->assertSessionHasNoErrors();
+    expect($rent->refresh()->status)->toBe(TransactionStatus::Confirmed)
+        ->and(available())->toBe('550.00');
+});
+
+test('a bill that cost less is paid in full with the real amount', function () {
+    $internet = planned('Internet', '2026-11-28');
+
+    $this->post(route('transactions.confirm', $internet), ['amount' => '30', 'partial' => false])->assertSessionHasNoErrors();
+
+    expect($internet->refresh()->status)->toBe(TransactionStatus::Confirmed)
+        ->and($internet->amount)->toBe(3000)
+        ->and(Transaction::query()->where('concept', 'Internet')->whereDate('occurrence_on', '2026-11-28')->count())->toBe(1);
 });
 
 test('the quick form says which pending incomes are habitual', function () {

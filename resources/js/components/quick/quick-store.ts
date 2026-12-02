@@ -142,7 +142,9 @@ export function suggestCategory(
  * nómina) es ese cobro con cualquier importe: menos puede ser un adelanto o
  * una parte, y más, la nómina con extras. Si la persona no ha elegido
  * categoría, un importe parecido o mayor que el de un cobro habitual también
- * se reconoce como ese cobro. Siempre puede decir que es otro ingreso.
+ * se reconoce como ese cobro. En los gastos, por el concepto o por la
+ * categoría con un importe parecido (±30 %): un gasto suelto de la misma
+ * categoría no se confunde con el recibo. Siempre se puede decir que es otro.
  */
 export function matchPending(
     data: QuickData,
@@ -176,16 +178,24 @@ export function matchPending(
         );
     });
 
-    if (close || kind !== 'income' || categoryChosen || amount === null) {
+    if (close || categoryChosen || amount === null) {
         return close ?? null;
     }
 
+    // Sin categoría elegida: un importe como el de un pago o cobro habitual
+    // (450 € con el alquiler pendiente). En los ingresos vale también más
+    // (extras) o una parte grande.
     return (
-        candidates.find(
-            (item) =>
+        candidates.find((item) => {
+            const expected = Number(item.amount);
+
+            return (
                 item.recurring &&
-                Number(item.amount) > 0 &&
-                amount >= Number(item.amount) * 0.5,
-        ) ?? null
+                expected > 0 &&
+                (kind === 'income'
+                    ? amount >= expected * 0.5
+                    : Math.abs(amount - expected) <= expected * 0.3)
+            );
+        }) ?? null
     );
 }

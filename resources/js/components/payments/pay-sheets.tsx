@@ -148,9 +148,10 @@ function ConfirmPendingForm({
     const decimals = amount.format.preferences.currency_decimals ?? 2;
     const expectedCents = toMinor(item.amount, decimals);
     const gotCents = amount.valid ? toMinor(amount.normalized, decimals) : 0;
-    // Menos de lo esperado en un ingreso: ¿una parte (o un adelanto) o todo?
-    const canBePart = isIncome && gotCents > 0 && gotCents < expectedCents;
-    const [isPart, setIsPart] = useState(true);
+    // Menos de lo esperado: ¿una parte (o un adelanto) o todo? En un ingreso
+    // se propone una parte; en un pago, que el recibo ha costado menos.
+    const canBePart = gotCents > 0 && gotCents < expectedCents;
+    const [isPart, setIsPart] = useState(isIncome);
     const remaining = fromMinor(expectedCents - gotCents, decimals);
 
     return (
@@ -202,13 +203,14 @@ function ConfirmPendingForm({
                     className="h-14 text-3xl font-semibold tabular-nums md:text-3xl"
                 />
                 <InputError message={errors.amount} />
-                {isIncome && gotCents > expectedCents && (
+                {gotCents > expectedCents && (
                     <p className="text-sm text-muted-foreground">
                         {amount.format.money(
                             fromMinor(gotCents - expectedCents, decimals),
                         )}{' '}
-                        más de lo previsto (extras): se apunta lo que te ha
-                        llegado.
+                        {isIncome
+                            ? 'más de lo previsto (extras): se apunta lo que te ha llegado.'
+                            : 'más de lo previsto: se apunta lo que has pagado.'}
                     </p>
                 )}
             </div>
@@ -218,18 +220,32 @@ function ConfirmPendingForm({
                     <legend className="sr-only">
                         ¿Es todo o solo una parte?
                     </legend>
-                    {[
-                        {
-                            value: true,
-                            label: 'Es una parte o un adelanto',
-                            hint: `Aún te quedarán ${amount.format.money(remaining)} por cobrar.`,
-                        },
-                        {
-                            value: false,
-                            label: 'Es todo lo de esta vez',
-                            hint: 'Ya no esperas cobrar más de este ingreso.',
-                        },
-                    ].map((option) => (
+                    {(isIncome
+                        ? [
+                              {
+                                  value: true,
+                                  label: 'Es una parte o un adelanto',
+                                  hint: `Aún te quedarán ${amount.format.money(remaining)} por cobrar.`,
+                              },
+                              {
+                                  value: false,
+                                  label: 'Es todo lo de esta vez',
+                                  hint: 'Ya no esperas cobrar más de este ingreso.',
+                              },
+                          ]
+                        : [
+                              {
+                                  value: false,
+                                  label: 'Ha costado menos',
+                                  hint: 'Ya está pagado del todo.',
+                              },
+                              {
+                                  value: true,
+                                  label: 'Es solo una parte',
+                                  hint: `Aún te quedarán ${amount.format.money(remaining)} por pagar.`,
+                              },
+                          ]
+                    ).map((option) => (
                         <label
                             key={String(option.value)}
                             className="flex cursor-pointer items-start gap-3 rounded-lg p-2 hover:bg-muted"
