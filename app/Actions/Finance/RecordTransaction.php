@@ -103,7 +103,38 @@ class RecordTransaction
         $transaction->update([
             'status' => TransactionStatus::Confirmed,
             'occurred_on' => ($on ?? $transaction->occurred_on)->toDateString(),
+            'occurrence_on' => $this->plannedDate($transaction),
         ]);
+    }
+
+    /**
+     * «No lo he pagado» / «No lo he cobrado»: deshace un «Ya lo pagué» hecho
+     * por error. Vuelve a estar pendiente con la fecha que tenía prevista y
+     * deja de contar en el saldo. El importe y la cuenta se conservan.
+     */
+    public function unconfirm(Transaction $transaction): void
+    {
+        $this->guardEditable($transaction);
+
+        if ($transaction->status === TransactionStatus::Planned) {
+            return;
+        }
+
+        $transaction->update([
+            'status' => TransactionStatus::Planned,
+            'occurred_on' => ($transaction->occurrence_on ?? $transaction->occurred_on)->toDateString(),
+        ]);
+    }
+
+    /**
+     * Fecha prevista de un movimiento pendiente: la de su pago habitual o, si
+     * no lo es, la que tenía al apuntarlo. Se conserva al confirmarlo para
+     * saber a qué mes pertenece (el alquiler de noviembre pagado el 2 de
+     * diciembre sigue siendo de noviembre) y para poder deshacerlo.
+     */
+    private function plannedDate(Transaction $transaction): string
+    {
+        return ($transaction->occurrence_on ?? $transaction->occurred_on)->toDateString();
     }
 
     /**
@@ -127,6 +158,7 @@ class RecordTransaction
         $transaction->update([
             'status' => TransactionStatus::Confirmed,
             'occurred_on' => ($on ?? $transaction->occurred_on)->toDateString(),
+            'occurrence_on' => $this->plannedDate($transaction),
             'amount' => $amount ?? $transaction->amount,
             'account_id' => ($account ?? $transaction->account)->id,
             'currency' => ($account ?? $transaction->account)->currency,
@@ -172,6 +204,9 @@ class RecordTransaction
                 'amount' => $amount,
                 'currency' => $target->currency,
                 'occurred_on' => ($on ?? $planned->user->today())->toDateString(),
+                // Un adelanto de la nómina de diciembre es de diciembre,
+                // aunque llegue antes.
+                'occurrence_on' => $date->toDateString(),
                 'status' => TransactionStatus::Confirmed,
                 'concept' => $planned->concept,
                 'notes' => 'Parte de '.$planned->concept.' del '.$date->format('d/m/Y'),

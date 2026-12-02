@@ -96,7 +96,11 @@ La interfaz usa expresiones naturales, cercanas y adultas, comprensibles en Espa
 
 Navegación principal de cinco apartados: Inicio, Gastos, Ingresos, Mis pagos y Mis meses. En móvil la barra de apartados va arriba (abajo choca con los gestos de iPhone y Android) y un botón flotante «+», separado del borde y del área segura, sirve para apuntar; en escritorio, barra lateral con el botón «Apuntar». Las herramientas avanzadas (todos los movimientos, cuentas, categorías, estadísticas, presupuestos y metas de ahorro) siguen en «Más». En móvil los formularios se abren como un panel desde abajo, con los botones siempre visibles, que sube con el teclado para que siempre se vea lo que se escribe.
 
-«Gastos» e «Ingresos» muestran todas las categorías con su icono: se toca una, se escribe el importe y listo. Debajo, lo del mes agrupado por categoría (de más a menos dinero); lo nuevo aparece en su grupo y lo pendiente se distingue en ámbar.
+«Gastos» e «Ingresos» muestran todas las categorías con su icono: se toca una, se escribe el importe y listo. Debajo, una tarjeta por mes: primero «Te queda por pagar» (o «por cobrar»), en ámbar y con «Ya lo pagué», y después lo ya pagado agrupado por categoría (de más a menos dinero).
+
+En estos dos apartados cada movimiento cuenta en el mes al que pertenece: el de su fecha prevista si la tenía, aunque se pague después. Muchos pagos de un mes se pagan con la nómina de primeros del mes siguiente: el alquiler del 30 de noviembre pagado el 2 de diciembre suma en noviembre y se ve «Del 30 nov · Pagado el 2 dic». En el mes en curso aparece también una tarjeta por cada mes anterior con lo que sigue pendiente y con lo que de él se ha pagado este mes. El saldo, Inicio y «Mis meses» siguen contando el día en que el dinero sale o entra de verdad.
+
+Un «Ya lo pagué» o «Ya lo cobré» marcado por error se deshace con «No lo he pagado» («No lo he cobrado»): vuelve a estar pendiente con su fecha prevista y deja de contar en el saldo. Solo se ofrece en lo que estaba previsto; un gasto apuntado directamente se edita o se borra.
 
 Colores con significado, siempre con texto o icono: verde lo que entra, rosa lo que sale, azul lo ahorrado, ámbar avisos y pendientes, y un índigo-violeta vivo como color principal.
 
@@ -115,6 +119,8 @@ La previsión se organiza según el día de cobro del ingreso fijo principal (no
 ### Apuntar en segundos
 
 «Gasté dinero» y «Me entró dinero» piden solo cuánto, en qué o de dónde, y cuándo (hoy por defecto). La categoría se sugiere a partir del texto y del historial de la persona, y siempre se puede cambiar. En los gastos se puede indicar opcionalmente si fue algo necesario, un gusto, un pago habitual u otro. Si lo apuntado coincide con un cobro o pago pendiente, se ofrece confirmar ese en lugar de crear otro, para no duplicarlo. Un gasto común debe poder apuntarse en menos de 15 segundos.
+
+Con los ingresos, la nómina (o cualquier cobro pendiente) no se apunta dos veces. Un ingreso de la misma categoría que un cobro pendiente, o uno sin categoría elegida con un importe parecido o mayor que el de un cobro habitual, pregunta: «¿Es tu Nómina del 1 de diciembre? Esperabas 1.400 €». Las respuestas son «Sí, he cobrado todo» (o «Sí, y he cobrado más (extras)», que la cierra con lo que llegó), «Es un adelanto o una parte» (suma ya y la nómina se queda con lo que falta) y «No, es otro ingreso distinto». «Guardar» hace lo elegido. Un adelanto pertenece al mes de su nómina aunque llegue antes.
 
 «Mis ahorros» mueve dinero entre la cuenta de ahorro y las demás: es una transferencia, no un gasto.
 
@@ -362,6 +368,8 @@ No habrá credenciales predeterminadas ni contraseñas como argumentos visibles 
 | invitation_tokens | Enlaces de invitación, separados de la recuperación de contraseña |
 
 Rediseño sencillo (migración aditiva): lo ya pagado de una deuda antes de usar la aplicación (`debts.paid_before`), a quién se debe pasa a ser opcional, clasificación opcional del gasto (`transactions.spending_type`: necesario, gusto, habitual u otro) y fecha de la primera configuración (`users.setup_completed_at`).
+
+`transactions.occurrence_on` es la fecha prevista de un movimiento: la de su pago habitual o, si no lo es, la que tenía al apuntarse como pendiente. Se conserva al confirmarlo (y en las partes o adelantos de un ingreso) para saber a qué mes pertenece y poder deshacer el «Ya lo pagué».
 
 Se añadirán las tablas oficiales necesarias para sesiones, recuperación de contraseña y colas. Las preferencias de mascota podrán residir en usuarios o en una entidad propia según su complejidad.
 

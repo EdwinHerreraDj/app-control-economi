@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\AccountType;
 use App\Enums\CategoryKind;
 use App\Enums\TransactionKind;
 use App\Enums\TransactionStatus;
@@ -11,19 +12,28 @@ use App\Models\Transaction;
 use App\Models\User;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Inertia\Inertia;
 use Inertia\Response;
 
 /**
- * Apartados «Gastos» e «Ingresos»: lo del mes agrupado por categoría.
+ * Apartados «Gastos» e «Ingresos»: lo de cada mes agrupado por categoría.
+ *
+ * Cada movimiento cuenta en el mes al que pertenece: el de su fecha prevista
+ * si la tenía (el alquiler de noviembre pagado el 2 de diciembre es de
+ * noviembre) o, si no, el del día en que ocurrió. El saldo y «Mis meses»
+ * siguen contando el día en que el dinero entró o salió de verdad.
  *
  * Se muestran siempre las categorías de la persona (con su icono), aunque
  * todavía no tengan movimientos: desde ellas se apunta con un toque.
  */
 class CategoryFlowController extends Controller
 {
+    /** Meses hacia atrás en los que se busca lo que quedó pendiente. */
+    private const EARLIER_MONTHS = 12;
+
     public function expenses(Request $request): Response
     {
         return $this->render($request, TransactionKind::Expense);
@@ -48,17 +58,15 @@ class CategoryFlowController extends Controller
             $month = $current;
         }
 
-        $from = $month->startOfMonth()->toDateString();
-        $until = $month->endOfMonth()->addDay()->toDateString();
+        $from = $month->startOfMonth();
+        // Hasta el día siguiente sin incluirlo: cuenta todo el último día.
+        $until = $month->endOfMonth()->addDay();
         $currency = (string) $user->currency;
+        $isCurrent = $month->equalTo($current);
+        $earlier = $isCurrent ? $this->earlier($user, $kind, $from, $until) : [];
 
-        $movements = Transaction::query()->ownedBy($user)
-            ->where('kind', $kind->value)
-            ->whereNull('voided_at')
-            // Hasta el día siguiente sin incluirlo: cuenta todo el último día.
-            ->where('occurred_on', '>=', $from)
-            ->where('occurred_on', '<', $until)
-            ->with('account:id,name')
+        $movements = $this->movements($user, $kind)
+            ->where(fn (Builder $q) => $this->belongsBetween($q, $from, $until))
             ->orderByDesc('occurred_on')
             ->orderByDesc('id')
             ->get();
@@ -73,33 +81,10 @@ class CategoryFlowController extends Controller
             ->orderBy('name')
             ->get();
 
-        $present = fn (Transaction $t) => [
-            'id' => $t->id,
-            'kind' => $t->kind->value,
-            'status' => $t->status->value,
-            'concept' => $t->concept,
-            'amount' => Money::toDecimal($t->amount, $t->currency),
-            'currency' => $t->currency,
-            'occurred_on' => $t->occurred_on->toDateString(),
-            'due_on' => $t->due_on?->toDateString(),
-            'nature' => $t->nature?->value,
-            'spending_type' => $t->spending_type?->value,
-            'notes' => $t->notes,
-            'voided' => false,
-            'void_reason' => null,
-            'debt_managed' => $t->debt_id !== null,
-            'recurring' => $t->recurring_rule_id !== null,
-            'account' => ['id' => $t->account->id, 'name' => $t->account->name],
-            'category' => null,
-            'transfer' => null,
-        ];
-
         /** @var Collection<int, Collection<int, Transaction>> $byCategory */
         $byCategory = $movements->groupBy('category_id');
-        $sum = fn (Collection $items, TransactionStatus $status) => (int) $items
-            ->filter(fn (Transaction $t) => $t->status === $status)->sum('amount');
 
-        $groups = $categories->map(function (Category $category) use ($byCategory, $sum, $present, $currency) {
+        $groups = $categories->map(function (Category $category) use ($byCategory, $currency) {
             $items = $byCategory->get($category->id, collect());
 
             return [
@@ -108,13 +93,10 @@ class CategoryFlowController extends Controller
                 'icon' => $category->icon,
                 'color' => $category->color,
                 'archived' => $category->isArchived(),
-                'total' => Money::toDecimal($sum($items, TransactionStatus::Confirmed), $currency),
-                'pending' => Money::toDecimal($sum($items, TransactionStatus::Planned), $currency),
+                'total' => Money::toDecimal($this->sum($items, TransactionStatus::Confirmed), $currency),
+                'pending' => Money::toDecimal($this->sum($items, TransactionStatus::Planned), $currency),
                 'count' => $items->count(),
-                'movements' => $items->map(fn (Transaction $t) => [
-                    ...$present($t),
-                    'category' => ['id' => $category->id, 'name' => $category->name, 'icon' => $category->icon, 'color' => $category->color],
-                ])->values(),
+                'movements' => $items->map(fn (Transaction $t) => $this->present($t, $category))->values(),
             ];
         })
             // Primero donde más dinero se ha movido; las vacías, al final.
@@ -130,12 +112,24 @@ class CategoryFlowController extends Controller
             'month' => $month->format('Y-m'),
             'previous' => $month->subMonthNoOverflow()->format('Y-m'),
             'next' => $month->lessThan($current) ? $month->addMonthNoOverflow()->format('Y-m') : null,
-            'isCurrent' => $month->equalTo($current),
-            'total' => Money::toDecimal($sum($movements, TransactionStatus::Confirmed), $currency),
-            'pending' => Money::toDecimal($sum($movements, TransactionStatus::Planned), $currency),
+            'isCurrent' => $isCurrent,
+            'total' => Money::toDecimal($this->sum($movements, TransactionStatus::Confirmed), $currency),
+            'pending' => Money::toDecimal($this->sum($movements, TransactionStatus::Planned), $currency),
             'groups' => $groups,
+            // Solo en el mes en curso: lo de meses anteriores que aún queda
+            // pendiente y lo que de ellos se ha pagado este mes.
+            'earlier' => array_map(fn (array $item) => array_diff_key($item, ['paid_minor' => true]), $earlier),
+            'paidFromEarlier' => Money::toDecimal(
+                array_sum(array_map(fn (array $item) => $item['paid_minor'], $earlier)),
+                $currency,
+            ),
             'accounts' => Account::query()->ownedBy($user)->orderBy('name')->get(['id', 'name', 'archived_at', 'type'])
-                ->map(fn (Account $a) => ['id' => $a->id, 'name' => $a->name, 'archived' => $a->isArchived()]),
+                ->map(fn (Account $a) => [
+                    'id' => $a->id,
+                    'name' => $a->name,
+                    'archived' => $a->isArchived(),
+                    'savings' => $a->type === AccountType::Savings,
+                ]),
             'categories' => Category::query()->ownedBy($user)->orderBy('name')->get(['id', 'kind', 'name', 'icon', 'color', 'archived_at'])
                 ->map(fn (Category $c) => [
                     'id' => $c->id, 'kind' => $c->kind->value, 'name' => $c->name,
@@ -143,5 +137,127 @@ class CategoryFlowController extends Controller
                 ]),
             'today' => $user->today()->toDateString(),
         ]);
+    }
+
+    /**
+     * Meses anteriores con algo que ver ahora: lo que sigue pendiente y lo
+     * que se ha pagado (o cobrado) en el mes en curso. Del más reciente al
+     * más antiguo.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function earlier(User $user, TransactionKind $kind, CarbonImmutable $from, CarbonImmutable $until): array
+    {
+        $currency = (string) $user->currency;
+        $since = $from->subMonthsNoOverflow(self::EARLIER_MONTHS);
+
+        $pending = $this->movements($user, $kind)
+            ->where('status', TransactionStatus::Planned->value)
+            ->where(fn (Builder $q) => $this->belongsBetween($q, $since, $from))
+            ->with('category:id,name,icon,color')
+            ->get();
+
+        $paidNow = $this->movements($user, $kind)
+            ->where('status', TransactionStatus::Confirmed->value)
+            ->where('occurred_on', '>=', $from->toDateString())
+            ->where('occurred_on', '<', $until->toDateString())
+            ->where(fn (Builder $q) => $this->belongsBetween($q, $since, $from))
+            ->with('category:id,name,icon,color')
+            ->get();
+
+        $belongs = fn (Transaction $t) => ($t->occurrence_on ?? $t->occurred_on)->format('Y-m');
+        $byDate = fn (Collection $items) => $items
+            ->sortBy(fn (Transaction $t) => [($t->occurrence_on ?? $t->occurred_on)->toDateString(), $t->id])
+            ->map(fn (Transaction $t) => $this->present($t, $t->category))
+            ->values();
+
+        return array_values($pending->concat($paidNow)
+            ->groupBy($belongs)
+            ->sortKeysDesc()
+            ->map(function (Collection $items, string $month) use ($byDate, $currency) {
+                $planned = $items->filter(fn (Transaction $t) => $t->status === TransactionStatus::Planned);
+                $paid = $items->filter(fn (Transaction $t) => $t->status === TransactionStatus::Confirmed);
+
+                $paidMinor = $this->sum($paid, TransactionStatus::Confirmed);
+
+                return [
+                    'month' => $month,
+                    'pending_total' => Money::toDecimal($this->sum($planned, TransactionStatus::Planned), $currency),
+                    'paid_total' => Money::toDecimal($paidMinor, $currency),
+                    'paid_minor' => $paidMinor,
+                    'pending' => $byDate($planned),
+                    'paid' => $byDate($paid),
+                ];
+            })
+            ->all());
+    }
+
+    /**
+     * @return Builder<Transaction>
+     */
+    private function movements(User $user, TransactionKind $kind): Builder
+    {
+        return Transaction::query()->ownedBy($user)
+            ->where('kind', $kind->value)
+            ->whereNull('voided_at')
+            ->with('account:id,name');
+    }
+
+    /**
+     * El mes al que pertenece: su fecha prevista si la tenía; si no, el día
+     * en que ocurrió. Desde $from (incluido) hasta $until (sin incluir).
+     *
+     * @param  Builder<Transaction>  $query
+     */
+    private function belongsBetween(Builder $query, CarbonImmutable $from, CarbonImmutable $until): void
+    {
+        $query
+            ->whereRaw('COALESCE(occurrence_on, occurred_on) >= ?', [$from->toDateString()])
+            ->whereRaw('COALESCE(occurrence_on, occurred_on) < ?', [$until->toDateString()]);
+    }
+
+    /**
+     * @param  Collection<int, Transaction>  $items
+     */
+    private function sum(Collection $items, TransactionStatus $status): int
+    {
+        return (int) $items->filter(fn (Transaction $t) => $t->status === $status)->sum('amount');
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function present(Transaction $t, ?Category $category): array
+    {
+        $confirmed = $t->status === TransactionStatus::Confirmed;
+        $fromDebt = $t->debt_id !== null || $t->debt_payment_id !== null;
+
+        return [
+            'id' => $t->id,
+            'kind' => $t->kind->value,
+            'status' => $t->status->value,
+            'concept' => $t->concept,
+            'amount' => Money::toDecimal($t->amount, $t->currency),
+            'currency' => $t->currency,
+            'occurred_on' => $t->occurred_on->toDateString(),
+            // Fecha prevista (la del mes al que pertenece), si la tenía.
+            'planned_on' => $t->occurrence_on?->toDateString(),
+            'due_on' => $t->due_on?->toDateString(),
+            'nature' => $t->nature?->value,
+            'spending_type' => $t->spending_type?->value,
+            'notes' => $t->notes,
+            'voided' => false,
+            'void_reason' => null,
+            'debt_managed' => $fromDebt,
+            'recurring' => $t->recurring_rule_id !== null,
+            // «No lo he pagado»: solo lo que estaba previsto y se marcó como
+            // hecho (las cuotas de deudas se deshacen desde la deuda).
+            'can_unconfirm' => $confirmed && $t->occurrence_on !== null && ! $fromDebt,
+            'account' => ['id' => $t->account->id, 'name' => $t->account->name],
+            'category' => $category
+                ? ['id' => $category->id, 'name' => $category->name, 'icon' => $category->icon, 'color' => $category->color]
+                : null,
+            'transfer' => null,
+        ];
     }
 }

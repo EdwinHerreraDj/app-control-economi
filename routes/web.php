@@ -101,6 +101,7 @@ Route::middleware(['auth', 'verified', 'onboarded'])->group(function () {
     Route::post('transactions', [TransactionController::class, 'store'])->name('transactions.store');
     Route::put('transactions/{transaction}', [TransactionController::class, 'update'])->name('transactions.update');
     Route::post('transactions/{transaction}/confirm', [TransactionController::class, 'confirm'])->name('transactions.confirm');
+    Route::post('transactions/{transaction}/unconfirm', [TransactionController::class, 'unconfirm'])->name('transactions.unconfirm');
     Route::post('transactions/{transaction}/void', [TransactionController::class, 'void'])->name('transactions.void');
     Route::delete('transactions/{transaction}', [TransactionController::class, 'destroy'])->name('transactions.destroy');
 

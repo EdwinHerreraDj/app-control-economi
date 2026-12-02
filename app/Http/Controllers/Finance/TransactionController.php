@@ -169,6 +169,22 @@ class TransactionController extends Controller
         return back();
     }
 
+    /**
+     * «No lo he pagado» / «No lo he cobrado»: deshace un «Ya lo pagué».
+     */
+    public function unconfirm(Transaction $transaction, RecordTransaction $record): RedirectResponse
+    {
+        Gate::authorize('update', $transaction);
+
+        $record->unconfirm($transaction);
+
+        $this->toast($transaction->kind === TransactionKind::Income
+            ? 'Hecho: vuelve a estar pendiente de cobrar y ya no se suma a tu dinero.'
+            : 'Hecho: vuelve a estar pendiente de pagar y ya no se descuenta de tu dinero.');
+
+        return back();
+    }
+
     public function destroy(Transaction $transaction, RecordTransaction $record): RedirectResponse
     {
         Gate::authorize('update', $transaction);

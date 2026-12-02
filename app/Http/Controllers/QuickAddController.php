@@ -53,6 +53,9 @@ class QuickAddController extends Controller
                 'date' => $t->occurred_on->toDateString(),
                 'category_id' => $t->category_id,
                 'account_id' => $t->account_id,
+                // Un cobro habitual (la nómina): lo que entre se descuenta o
+                // se suma a él en lugar de apuntarse como otro ingreso.
+                'recurring' => $t->recurring_rule_id !== null,
             ]);
 
         return response()->json([

@@ -78,6 +78,7 @@ export type QuickData = {
         date: string;
         category_id: number | null;
         account_id: number;
+        recurring: boolean;
     }[];
 };
 
@@ -136,6 +137,12 @@ export function suggestCategory(
 /**
  * ¿Lo que se está apuntando es un cobro o pago que ya estaba pendiente?
  * Así no se duplica: se confirma ese.
+ *
+ * En los ingresos, uno de la misma categoría que un cobro pendiente (la
+ * nómina) es ese cobro con cualquier importe: menos puede ser un adelanto o
+ * una parte, y más, la nómina con extras. Si la persona no ha elegido
+ * categoría, un importe parecido o mayor que el de un cobro habitual también
+ * se reconoce como ese cobro. Siempre puede decir que es otro ingreso.
  */
 export function matchPending(
     data: QuickData,
@@ -143,38 +150,42 @@ export function matchPending(
     concept: string,
     categoryId: number | null,
     amount: number | null,
+    categoryChosen = true,
 ): QuickData['pending'][number] | null {
     const text = plain(concept);
+    const candidates = data.pending.filter((item) => item.kind === kind);
+
+    const close = candidates.find((item) => {
+        const name = plain(item.concept);
+        const similarName =
+            text.length >= 3 && (name.includes(text) || text.includes(name));
+        const expected = Number(item.amount);
+        const closeAmount =
+            amount !== null &&
+            expected > 0 &&
+            Math.abs(amount - expected) <= expected * 0.3;
+        const sameCategory =
+            categoryId !== null && item.category_id === categoryId;
+
+        return (
+            similarName ||
+            (sameCategory &&
+                (kind === 'income'
+                    ? amount === null || amount > 0
+                    : closeAmount))
+        );
+    });
+
+    if (close || kind !== 'income' || categoryChosen || amount === null) {
+        return close ?? null;
+    }
 
     return (
-        data.pending.find((item) => {
-            if (item.kind !== kind) {
-                return false;
-            }
-
-            const name = plain(item.concept);
-            const similarName =
-                text.length >= 3 &&
-                (name.includes(text) || text.includes(name));
-            const expected = Number(item.amount);
-            const closeAmount =
-                amount !== null &&
-                expected > 0 &&
-                Math.abs(amount - expected) <= expected * 0.3;
-            // En los ingresos, menos de lo esperado puede ser una parte o un
-            // adelanto de ese ingreso (se descuenta de lo que falta).
-            const partOfIncome =
-                kind === 'income' &&
-                amount !== null &&
-                amount > 0 &&
-                amount < expected;
-
-            return (
-                similarName ||
-                (categoryId !== null &&
-                    item.category_id === categoryId &&
-                    (closeAmount || partOfIncome))
-            );
-        }) ?? null
+        candidates.find(
+            (item) =>
+                item.recurring &&
+                Number(item.amount) > 0 &&
+                amount >= Number(item.amount) * 0.5,
+        ) ?? null
     );
 }

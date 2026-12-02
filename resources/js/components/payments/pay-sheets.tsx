@@ -202,6 +202,15 @@ function ConfirmPendingForm({
                     className="h-14 text-3xl font-semibold tabular-nums md:text-3xl"
                 />
                 <InputError message={errors.amount} />
+                {isIncome && gotCents > expectedCents && (
+                    <p className="text-sm text-muted-foreground">
+                        {amount.format.money(
+                            fromMinor(gotCents - expectedCents, decimals),
+                        )}{' '}
+                        más de lo previsto (extras): se apunta lo que te ha
+                        llegado.
+                    </p>
+                )}
             </div>
 
             {canBePart && (

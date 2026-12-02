@@ -223,6 +223,11 @@ function QuickEntry({
     const [notes, setNotes] = useState('');
     const [showNotes, setShowNotes] = useState(false);
     const [dismissed, setDismissed] = useState<number | null>(null);
+    // Ingreso que coincide con un cobro pendiente: ¿todo, una parte u otro?
+    const [incomeChoice, setIncomeChoice] = useState<{
+        id: number;
+        value: 'whole' | 'part' | 'other';
+    } | null>(null);
     const [errors, setErrors] = useState<Errors>({});
     const [saving, setSaving] = useState(false);
 
@@ -244,10 +249,20 @@ function QuickEntry({
             concept,
             categoryId ?? null,
             numeric,
+            chosenCategory !== null || suggested !== null,
         );
 
         return found && found.id !== dismissed ? found : null;
-    }, [data, kind, concept, categoryId, numeric, dismissed]);
+    }, [
+        data,
+        kind,
+        concept,
+        categoryId,
+        numeric,
+        dismissed,
+        chosenCategory,
+        suggested,
+    ]);
 
     if (accountsForKind.length === 0 || categoryId === undefined) {
         return (
@@ -287,21 +302,29 @@ function QuickEntry({
         );
     };
 
-    // Un ingreso con menos de lo esperado: una parte o un adelanto de él.
+    // Un ingreso con menos de lo esperado puede ser una parte o un adelanto;
+    // con más, el cobro con extras. Todo en céntimos enteros.
     const decimals = format.preferences.currency_decimals ?? 2;
-    const partial =
-        match !== null &&
-        !isExpense &&
-        numeric !== null &&
-        numeric > 0 &&
-        toMinor(normalized, decimals) < toMinor(match.amount, decimals);
-    const remaining =
-        match && partial
-            ? fromMinor(
-                  toMinor(match.amount, decimals) -
-                      toMinor(normalized, decimals),
-                  decimals,
-              )
+    const gotCents =
+        numeric !== null && numeric > 0 ? toMinor(normalized, decimals) : null;
+    const expectedCents = match ? toMinor(match.amount, decimals) : 0;
+    const less = gotCents !== null && gotCents < expectedCents;
+    const more = gotCents !== null && gotCents > expectedCents;
+    const incomeMatch = match !== null && !isExpense ? match : null;
+    // Lo elegido vale para ese cobro; si cambia la coincidencia, se vuelve a
+    // proponer: menos de lo esperado, una parte; si no, todo.
+    const picked =
+        incomeChoice && incomeChoice.id === incomeMatch?.id
+            ? incomeChoice.value
+            : null;
+    const choice =
+        picked === 'part' && !less
+            ? 'whole'
+            : (picked ?? (less ? 'part' : 'whole'));
+    const partial = incomeMatch !== null && choice === 'part';
+    const difference =
+        gotCents !== null
+            ? fromMinor(Math.abs(expectedCents - gotCents), decimals)
             : null;
 
     const confirmMatch = () => {
@@ -327,7 +350,14 @@ function QuickEntry({
             className="grid gap-5"
             onSubmit={(event) => {
                 event.preventDefault();
-                save();
+
+                // El cobro pendiente (la nómina) se completa o se descuenta:
+                // no se apunta otro ingreso salvo que se diga que es otro.
+                if (incomeMatch && choice !== 'other') {
+                    confirmMatch();
+                } else {
+                    save();
+                }
             }}
         >
             <DialogTitle className="text-xl">
@@ -409,25 +439,83 @@ function QuickEntry({
                 </datalist>
                 <InputError message={errors.concept} />
             </div>
-            {match && (
+            {incomeMatch && (
+                <fieldset className="grid gap-1 rounded-xl border border-primary/40 bg-primary/5 p-3 text-sm">
+                    <legend className="float-left mb-1 w-full font-medium">
+                        ¿Es tu {incomeMatch.concept} del{' '}
+                        {format.day(incomeMatch.date)}? Esperabas{' '}
+                        {format.money(incomeMatch.amount)}.
+                    </legend>
+                    {(
+                        [
+                            {
+                                value: 'whole' as const,
+                                label: more
+                                    ? 'Sí, y he cobrado más (extras)'
+                                    : 'Sí, he cobrado todo',
+                                hint:
+                                    more && difference !== null
+                                        ? `${format.money(difference)} más de lo previsto: se apunta lo que te ha llegado.`
+                                        : less
+                                          ? 'Ya no esperas cobrar más de esta vez.'
+                                          : 'Se marca como cobrado y se suma a tu dinero.',
+                            },
+                            ...(less && difference !== null
+                                ? [
+                                      {
+                                          value: 'part' as const,
+                                          label: 'Es un adelanto o una parte',
+                                          hint: `Te quedarán ${format.money(difference)} por cobrar.`,
+                                      },
+                                  ]
+                                : []),
+                            {
+                                value: 'other' as const,
+                                label: 'No, es otro ingreso distinto',
+                                hint: `Se apunta aparte y tu ${incomeMatch.concept} sigue pendiente.`,
+                            },
+                        ] satisfies {
+                            value: 'whole' | 'part' | 'other';
+                            label: string;
+                            hint: string;
+                        }[]
+                    ).map((option) => (
+                        <label
+                            key={option.value}
+                            className="flex cursor-pointer items-start gap-3 rounded-lg p-2 hover:bg-muted has-focus-visible:ring-2 has-focus-visible:ring-ring"
+                        >
+                            <input
+                                type="radio"
+                                name="income-match"
+                                checked={choice === option.value}
+                                onChange={() =>
+                                    setIncomeChoice({
+                                        id: incomeMatch.id,
+                                        value: option.value,
+                                    })
+                                }
+                                className="mt-1 size-4 accent-primary"
+                            />
+                            <span>
+                                <span className="block font-medium">
+                                    {option.label}
+                                </span>
+                                <span className="block text-muted-foreground">
+                                    {option.hint}
+                                </span>
+                            </span>
+                        </label>
+                    ))}
+                </fieldset>
+            )}
+
+            {match && isExpense && (
                 <div className="rounded-xl border border-primary/40 bg-primary/5 p-3 text-sm">
-                    {partial && remaining !== null ? (
-                        <p>
-                            ¿Es una parte o un adelanto de tu{' '}
-                            <strong>{match.concept}</strong> del{' '}
-                            {format.day(match.date)} (
-                            {format.money(match.amount)})? Te quedarían{' '}
-                            <strong>{format.money(remaining)}</strong> por
-                            cobrar.
-                        </p>
-                    ) : (
-                        <p>
-                            ¿Es tu <strong>{match.concept}</strong> del{' '}
-                            {format.day(match.date)} (
-                            {format.money(match.amount)})? Lo tenías como
-                            pendiente.
-                        </p>
-                    )}
+                    <p>
+                        ¿Es tu <strong>{match.concept}</strong> del{' '}
+                        {format.day(match.date)} ({format.money(match.amount)}
+                        )? Lo tenías como pendiente.
+                    </p>
                     <div className="mt-2 flex flex-wrap gap-2">
                         <Button
                             type="button"
@@ -435,7 +523,7 @@ function QuickEntry({
                             onClick={confirmMatch}
                             disabled={saving}
                         >
-                            {partial ? 'Sí, es una parte' : 'Sí, es ese'}
+                            Sí, es ese
                         </Button>
                         <Button
                             type="button"
@@ -443,9 +531,7 @@ function QuickEntry({
                             variant="ghost"
                             onClick={() => setDismissed(match.id)}
                         >
-                            {partial
-                                ? 'No, es otro ingreso'
-                                : 'No, es otra cosa'}
+                            No, es otra cosa
                         </Button>
                     </div>
                 </div>
