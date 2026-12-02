@@ -136,6 +136,11 @@ class CategoryFlowController extends Controller
             'omitted' => $omitted->map(fn (Transaction $t) => $this->present($t, $t->category))->values(),
             // Solo en el mes en curso: lo de meses anteriores que aún queda
             // pendiente y lo que de ellos se ha pagado este mes.
+            // Solo en Ingresos del mes en curso: lo que cobrarás el mes que
+            // viene (la próxima nómina), con lo que ya te adelantaron.
+            'upcoming' => $isCurrent && $kind === TransactionKind::Income
+                ? $this->upcoming($user, $until, $until->addMonthNoOverflow())
+                : null,
             'earlier' => array_map(fn (array $item) => array_diff_key($item, ['paid_minor' => true]), $earlier),
             'paidFromEarlier' => Money::toDecimal(
                 array_sum(array_map(fn (array $item) => $item['paid_minor'], $earlier)),
@@ -212,6 +217,49 @@ class CategoryFlowController extends Controller
                 ];
             })
             ->all());
+    }
+
+    /**
+     * Los cobros del mes que viene: lo que falta por cobrar (con los
+     * adelantos ya recibidos), lo cobrado entero antes de tiempo y lo
+     * quitado. Los adelantos se ven dentro de su cobro, no sueltos.
+     *
+     * @return array{month: string, pending_total: string, collected_total: string, pending: Collection<int, array<string, mixed>>, collected: Collection<int, array<string, mixed>>, omitted: Collection<int, array<string, mixed>>}
+     */
+    private function upcoming(User $user, CarbonImmutable $from, CarbonImmutable $until): array
+    {
+        $currency = (string) $user->currency;
+        $items = $this->movements($user, TransactionKind::Income)
+            ->whereNull('part_of_id')
+            ->where(fn (Builder $q) => $this->belongsBetween($q, $from, $until))
+            ->with('category:id,name,icon,color')
+            ->orderByRaw('COALESCE(occurrence_on, occurred_on)')
+            ->orderBy('id')
+            ->get();
+        $omitted = Transaction::query()->ownedBy($user)
+            ->where('kind', TransactionKind::Income->value)
+            ->where('status', TransactionStatus::Planned->value)
+            ->whereNotNull('voided_at')
+            ->where('void_reason', Transaction::OMITTED)
+            ->where(fn (Builder $q) => $this->belongsBetween($q, $from, $until))
+            ->with(['account:id,name', 'category:id,name,icon,color'])
+            ->orderBy('occurred_on')
+            ->get();
+
+        $pending = $items->filter(fn (Transaction $t) => $t->status === TransactionStatus::Planned);
+        $collected = $items->filter(fn (Transaction $t) => $t->status === TransactionStatus::Confirmed);
+        // Los adelantos de cada cobro también están cobrados.
+        $advanced = (int) $items->sum(fn (Transaction $t) => (int) ($t->parts_sum ?? 0));
+        $present = fn (Collection $list) => $list->map(fn (Transaction $t) => $this->present($t, $t->category))->values();
+
+        return [
+            'month' => $from->format('Y-m'),
+            'pending_total' => Money::toDecimal($this->sum($pending, TransactionStatus::Planned), $currency),
+            'collected_total' => Money::toDecimal($this->sum($collected, TransactionStatus::Confirmed) + $advanced, $currency),
+            'pending' => $present($pending),
+            'collected' => $present($collected),
+            'omitted' => $present($omitted),
+        ];
     }
 
     /**

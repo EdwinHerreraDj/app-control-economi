@@ -125,6 +125,63 @@ test('the next salary card knows what was already collected in advance', functio
     ]);
 });
 
+test('the next salary card explains where every figure comes from', function () {
+    $january = Transaction::query()->where('concept', 'Nómina')->whereDate('occurrence_on', '2027-01-01')->sole();
+    $this->post(route('transactions.confirm', $january), ['amount' => '150', 'partial' => true])->assertSessionHasNoErrors();
+
+    $next = app(MoneyOverview::class)->forUser($this->user)['next_cycle'];
+    expect($next['income_items'])->toHaveCount(1)
+        ->and($next['income_items'][0])->toMatchArray(['concept' => 'Nómina', 'amount' => '1150.00', 'date' => '2027-01-01'])
+        ->and($next['collected_items'])->toBe([[
+            'concept' => 'Nómina', 'amount' => '150.00', 'date' => '2026-12-02', 'planned_on' => '2027-01-01', 'part' => true,
+        ]])
+        ->and($next['omitted_incomes'])->toBe([])
+        ->and(array_column($next['items'], 'concept'))->toBe(['Alquiler', 'Luz']);
+
+    // Quitada sin querer: se avisa para poder volver a ponerla.
+    $this->delete(route('transactions.destroy', $january))->assertSessionHasNoErrors();
+    $next = app(MoneyOverview::class)->forUser($this->user)['next_cycle'];
+    expect($next['incomes'])->toBe('0.00')
+        ->and($next['omitted_incomes'])->toBe([[
+            'id' => $january->id, 'concept' => 'Nómina', 'amount' => '1150.00', 'date' => '2027-01-01',
+        ]]);
+});
+
+test('incomes show the next salary with what was already advanced', function () {
+    $january = Transaction::query()->where('concept', 'Nómina')->whereDate('occurrence_on', '2027-01-01')->sole();
+    $this->post(route('transactions.confirm', $january), ['amount' => '150', 'partial' => true])->assertSessionHasNoErrors();
+
+    $this->get(route('incomes.index'))->assertInertia(fn (Assert $page) => $page
+        ->where('upcoming.month', '2027-01')
+        ->where('upcoming.pending_total', '1150.00')
+        ->where('upcoming.collected_total', '150.00')
+        ->has('upcoming.pending', 1)
+        ->where('upcoming.pending.0.id', $january->id)
+        ->where('upcoming.pending.0.parts', [['amount' => '150.00', 'date' => '2026-12-02']])
+        ->where('upcoming.collected', [])
+        ->where('upcoming.omitted', [])
+        // El adelanto entró en diciembre y se ve en diciembre.
+        ->where('total', '150.00'));
+
+    // Solo en el mes en curso y en Ingresos.
+    $this->get(route('incomes.index', ['month' => '2026-11']))->assertInertia(fn (Assert $page) => $page->where('upcoming', null));
+    $this->get(route('expenses.index'))->assertInertia(fn (Assert $page) => $page->where('upcoming', null));
+
+    // Cobrada entera antes de tiempo: aparece como cobrada, con su adelanto.
+    $this->post(route('transactions.confirm', $january), ['amount' => '1150'])->assertSessionHasNoErrors();
+    $this->get(route('incomes.index'))->assertInertia(fn (Assert $page) => $page
+        ->where('upcoming.pending_total', '0.00')
+        ->where('upcoming.collected_total', '1300.00')
+        ->where('upcoming.collected.0.id', $january->id));
+
+    // Quitada: se puede volver a poner desde ahí.
+    $this->post(route('transactions.unconfirm', $january))->assertSessionHasNoErrors();
+    $this->delete(route('transactions.destroy', $january))->assertSessionHasNoErrors();
+    $this->get(route('incomes.index'))->assertInertia(fn (Assert $page) => $page
+        ->where('upcoming.pending', [])
+        ->where('upcoming.omitted.0.id', $january->id));
+});
+
 test('deleting the advance gives its amount back to the salary', function () {
     $this->delete(route('transactions.destroy', advance()))->assertSessionHasNoErrors();
 

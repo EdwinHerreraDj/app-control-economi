@@ -341,6 +341,13 @@ class MoneyOverview
             'incomes' => $money($incomesTotal),
             'free' => $money($incomesTotal - $paymentsTotal - $installmentsTotal),
             'items' => $items,
+            // Qué ingresos faltan por cobrar en el periodo, uno a uno.
+            'income_items' => $incomes->map(fn (Transaction $t) => [
+                'id' => $t->id,
+                'concept' => $t->concept,
+                'amount' => Money::toDecimal($t->amount, $t->currency),
+                'date' => $t->occurred_on->toDateString(),
+            ])->values()->all(),
         ];
     }
 
@@ -499,6 +506,20 @@ class MoneyOverview
             ];
         }
 
+        // Ingresos que pertenecen al periodo (por su fecha prevista).
+        $inCycle = fn () => Transaction::query()->ownedBy($user)
+            ->where('kind', TransactionKind::Income->value)
+            ->whereRaw('COALESCE(occurrence_on, occurred_on) >= ?', [$cycle['start']->toDateString()])
+            ->whereRaw('COALESCE(occurrence_on, occurred_on) < ?', [$cycle['end']->addDay()->toDateString()]);
+        // Lo ya cobrado de los ingresos de ese periodo (un adelanto de la
+        // nómina de enero cobrado en diciembre): ya está en el dinero de hoy,
+        // no en lo que falta por cobrar.
+        $collected = $inCycle()
+            ->where('status', TransactionStatus::Confirmed->value)
+            ->whereNull('voided_at')
+            ->orderBy('occurred_on')
+            ->get();
+
         return [
             'until_payday' => $untilPayday,
             'next_cycle' => [
@@ -506,16 +527,29 @@ class MoneyOverview
                 'payday' => $cycle['payday']?->toDateString(),
                 'income' => $cycle['income'],
                 'in_progress' => $inProgress,
-                // Lo ya cobrado de los ingresos de ese periodo (un adelanto de
-                // la nómina de enero cobrado en diciembre): ya está en el
-                // dinero de hoy, no en lo que falta por cobrar.
-                'collected' => $money((int) Transaction::query()->ownedBy($user)
-                    ->where('kind', TransactionKind::Income->value)
-                    ->where('status', TransactionStatus::Confirmed->value)
-                    ->whereNull('voided_at')
-                    ->whereRaw('COALESCE(occurrence_on, occurred_on) >= ?', [$cycle['start']->toDateString()])
-                    ->whereRaw('COALESCE(occurrence_on, occurred_on) < ?', [$cycle['end']->addDay()->toDateString()])
-                    ->sum('amount')),
+                'collected' => $money((int) $collected->sum('amount')),
+                'collected_items' => $collected->map(fn (Transaction $t) => [
+                    'concept' => $t->concept,
+                    'amount' => Money::toDecimal($t->amount, $t->currency),
+                    'date' => $t->occurred_on->toDateString(),
+                    // De qué cobro previsto es (la nómina del 1 de enero).
+                    'planned_on' => ($t->occurrence_on ?? $t->occurred_on)->toDateString(),
+                    'part' => $t->part_of_id !== null,
+                ])->values()->all(),
+                // Cobros habituales quitados de ese periodo: no cuentan, y si
+                // fue sin querer (la nómina) el veredicto no tiene sentido.
+                'omitted_incomes' => $inCycle()
+                    ->where('status', TransactionStatus::Planned->value)
+                    ->whereNotNull('voided_at')
+                    ->where('void_reason', Transaction::OMITTED)
+                    ->orderByRaw('COALESCE(occurrence_on, occurred_on)')
+                    ->get()
+                    ->map(fn (Transaction $t) => [
+                        'id' => $t->id,
+                        'concept' => $t->concept,
+                        'amount' => Money::toDecimal($t->amount, $t->currency),
+                        'date' => ($t->occurrence_on ?? $t->occurred_on)->toDateString(),
+                    ])->values()->all(),
             ],
         ];
     }

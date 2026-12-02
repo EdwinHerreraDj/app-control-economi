@@ -73,6 +73,17 @@ type Earlier = {
     paid: FlowMovement[];
 };
 
+/** Ingresos: lo que cobrarás el mes que viene (la próxima nómina). */
+type Upcoming = {
+    month: string;
+    pending_total: string;
+    /** Lo ya cobrado de ese mes: adelantos y cobros enteros antes de tiempo. */
+    collected_total: string;
+    pending: FlowMovement[];
+    collected: FlowMovement[];
+    omitted: FlowMovement[];
+};
+
 type Props = {
     kind: 'expense' | 'income';
     month: string;
@@ -85,6 +96,7 @@ type Props = {
     /** Pagos o cobros habituales quitados de este mes. */
     omitted: FlowMovement[];
     earlier: Earlier[];
+    upcoming: Upcoming | null;
     /** Lo pagado (o cobrado) este mes de meses anteriores. */
     paidFromEarlier: string;
     accounts: (AccountOption & { savings?: boolean })[];
@@ -496,51 +508,30 @@ export default function Flows(props: Props) {
                     )}
 
                     {props.omitted.length > 0 && (
-                        <article className="overflow-hidden rounded-2xl border border-dashed bg-card">
-                            <header className="border-b p-4">
-                                <h3 className="font-semibold">
-                                    Quitados de este mes
-                                </h3>
-                                <p className="text-xs text-muted-foreground">
-                                    {isExpense
-                                        ? 'No cuentan como pagos de este mes. Si fue un error, vuelve a ponerlos.'
-                                        : 'No cuentan como cobros de este mes. Si fue un error, vuelve a ponerlos.'}
-                                </p>
-                            </header>
-                            <ul className="divide-y">
-                                {props.omitted.map((movement) => (
-                                    <li
-                                        key={movement.id}
-                                        className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3 pl-4"
-                                    >
-                                        <span className="min-w-0 flex-1">
-                                            <span className="block truncate text-sm font-medium">
-                                                {movement.concept}
-                                            </span>
-                                            <span className="block text-xs text-muted-foreground">
-                                                {`Del ${shortDay(movement.planned_on ?? movement.occurred_on, locale)} · ${format.money(movement.amount)}`}
-                                            </span>
-                                        </span>
-                                        <Button
-                                            size="sm"
-                                            variant="outline"
-                                            onClick={() =>
-                                                quickAction(
-                                                    TransactionController.restore.url(
-                                                        movement.id,
-                                                    ),
-                                                )
-                                            }
-                                        >
-                                            <RotateCcw aria-hidden="true" />
-                                            Volver a ponerlo
-                                        </Button>
-                                    </li>
-                                ))}
-                            </ul>
-                        </article>
+                        <OmittedCard
+                            title="Quitados de este mes"
+                            text={
+                                isExpense
+                                    ? 'No cuentan como pagos de este mes. Si fue un error, vuelve a ponerlos.'
+                                    : 'No cuentan como cobros de este mes. Si fue un error, vuelve a ponerlos.'
+                            }
+                            items={props.omitted}
+                            locale={locale}
+                        />
                     )}
                 </section>
+
+                {/* Ingresos: lo que cobrarás el mes que viene, con lo que ya
+                    te adelantaron de ello. */}
+                {props.upcoming && (
+                    <UpcomingSection
+                        upcoming={props.upcoming}
+                        words={words}
+                        today={today}
+                        locale={locale}
+                        actions={rowActions}
+                    />
+                )}
 
                 {/* Meses anteriores: lo que quedó pendiente y lo que de ellos
                     se ha pagado este mes (con la nómina de principios de mes). */}
@@ -1010,5 +1001,161 @@ function RowButtons({
                 <Trash2 aria-hidden="true" />
             </Button>
         </>
+    );
+}
+
+/** Pagos o cobros habituales quitados: se pueden volver a poner. */
+function OmittedCard({
+    title,
+    text,
+    items,
+    locale,
+}: {
+    title: string;
+    text: string;
+    items: FlowMovement[];
+    locale: string;
+}) {
+    const format = useFormat();
+
+    return (
+        <article className="overflow-hidden rounded-2xl border border-dashed bg-card">
+            <header className="border-b p-4">
+                <h3 className="font-semibold">{title}</h3>
+                <p className="text-xs text-muted-foreground">{text}</p>
+            </header>
+            <ul className="divide-y">
+                {items.map((movement) => (
+                    <li
+                        key={movement.id}
+                        className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3 pl-4"
+                    >
+                        <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium">
+                                {movement.concept}
+                            </span>
+                            <span className="block text-xs text-muted-foreground">
+                                {`Del ${shortDay(movement.planned_on ?? movement.occurred_on, locale)} · ${format.money(movement.amount)}`}
+                            </span>
+                        </span>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                                quickAction(
+                                    TransactionController.restore.url(
+                                        movement.id,
+                                    ),
+                                )
+                            }
+                        >
+                            <RotateCcw aria-hidden="true" />
+                            Volver a ponerlo
+                        </Button>
+                    </li>
+                ))}
+            </ul>
+        </article>
+    );
+}
+
+/**
+ * «Tu próxima nómina»: lo que cobrarás el mes que viene. Lo adelantado ya
+ * está en tu dinero (y en los ingresos del mes en que llegó); aquí se ve lo
+ * que falta y se puede apuntar un adelanto más.
+ */
+function UpcomingSection({
+    upcoming,
+    words,
+    today,
+    locale,
+    actions,
+}: {
+    upcoming: Upcoming;
+    words: Words;
+    today: string;
+    locale: string;
+    actions: RowActions;
+}) {
+    const format = useFormat();
+    const month = monthName(upcoming.month, locale, false);
+    const hasPending = upcoming.pending.length > 0;
+    const hasCollected = Number(upcoming.collected_total) > 0;
+
+    if (
+        !hasPending &&
+        upcoming.collected.length === 0 &&
+        upcoming.omitted.length === 0
+    ) {
+        return null;
+    }
+
+    const summary = hasCollected
+        ? hasPending
+            ? `Ya te han adelantado ${format.money(upcoming.collected_total)}: está en lo que tienes ahora. Te falta por cobrar ${format.money(upcoming.pending_total)}.`
+            : `Ya has cobrado ${format.money(upcoming.collected_total)} de ${month}: está en lo que tienes ahora. No te queda nada por cobrar de ese mes.`
+        : hasPending
+          ? `Esperas cobrar ${format.money(upcoming.pending_total)}. Si te adelantan algo, pulsa «${words.confirm}» y elige «Es un adelanto o una parte».`
+          : `Tus cobros de ${month} están quitados y no cuentan. Si fue un error, vuelve a ponerlos.`;
+
+    return (
+        <section className="space-y-3" aria-labelledby="upcoming-title">
+            <MonthHeading
+                id="upcoming-title"
+                title={`Lo que cobrarás en ${month}`}
+                amount={null}
+                className="text-income"
+            />
+            <p className="text-sm text-muted-foreground">{summary}</p>
+
+            {hasPending && (
+                <PendingCard
+                    title={words.toDo}
+                    total={upcoming.pending_total}
+                    items={upcoming.pending}
+                    words={words}
+                    today={today}
+                    locale={locale}
+                    actions={actions}
+                    showCategory
+                />
+            )}
+
+            {upcoming.collected.length > 0 && (
+                <article className="overflow-hidden rounded-2xl border bg-card shadow-xs">
+                    <header className="flex items-center gap-3 border-b bg-muted/40 p-4">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                            <Check className="size-5" aria-hidden="true" />
+                        </span>
+                        <h3 className="min-w-0 flex-1 truncate font-semibold">
+                            Cobrado antes de tiempo
+                        </h3>
+                    </header>
+                    <ul className="divide-y">
+                        {upcoming.collected.map((movement) => (
+                            <DoneRow
+                                key={movement.id}
+                                movement={movement}
+                                words={words}
+                                sign="+"
+                                tone="text-income"
+                                locale={locale}
+                                actions={actions}
+                                showCategory
+                            />
+                        ))}
+                    </ul>
+                </article>
+            )}
+
+            {upcoming.omitted.length > 0 && (
+                <OmittedCard
+                    title={`Quitados de ${month}`}
+                    text="No cuentan como cobros de ese mes. Si fue un error, vuelve a ponerlos."
+                    items={upcoming.omitted}
+                    locale={locale}
+                />
+            )}
+        </section>
     );
 }
