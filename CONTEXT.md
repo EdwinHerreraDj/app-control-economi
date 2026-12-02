@@ -239,14 +239,14 @@ Se podrán celebrar hábitos como revisar el presupuesto o alcanzar una meta, si
 
 ### Estados iniciales
 
-| Estado | Representación | Condición orientativa |
-|---|---|---|
-| Reposo | Respirar o parpadear suavemente | Estado habitual |
-| Bienvenida | Saludar | Entrada del usuario, de forma breve |
-| Celebración | Gesto alegre o salto | Meta o hito confirmado |
-| Atención | Gesto atento y curioso | Margen proyectado reducido |
-| Acompañamiento | Expresión cercana y tranquila | Déficit o dificultad prevista |
-| Sin información | Esperar o pensar | Datos insuficientes o desactualizados |
+| Estado          | Representación                  | Condición orientativa                 |
+| --------------- | ------------------------------- | ------------------------------------- |
+| Reposo          | Respirar o parpadear suavemente | Estado habitual                       |
+| Bienvenida      | Saludar                         | Entrada del usuario, de forma breve   |
+| Celebración     | Gesto alegre o salto            | Meta o hito confirmado                |
+| Atención        | Gesto atento y curioso          | Margen proyectado reducido            |
+| Acompañamiento  | Expresión cercana y tranquila   | Déficit o dificultad prevista         |
+| Sin información | Esperar o pensar                | Datos insuficientes o desactualizados |
 
 Los estados financieros y las animaciones transitorias se distinguirán: una bienvenida o celebración no sustituirá el resumen real de las cuentas.
 
@@ -319,15 +319,15 @@ El superusuario podrá configurar nombre y nombre corto, logotipo principal, var
 
 Cada campo mostrará formatos admitidos, peso máximo, dimensiones recomendadas y requisitos de transparencia.
 
-| Recurso | Recomendación inicial |
-|---|---|
-| Logo horizontal | SVG saneado o PNG; referencia 1200 × 400 px |
-| Logo cuadrado | PNG de 512 × 512 px |
-| Favicon | ICO con 16, 32 y 48 px; SVG opcional saneado |
-| Icono PWA estándar | PNG de 192 × 192 y 512 × 512 px |
-| Icono PWA maskable | PNG de 512 × 512 px con fondo opaco |
-| Apple touch icon | PNG de 180 × 180 px |
-| Original para generar variantes | PNG cuadrado de 1024 × 1024 px o superior |
+| Recurso                         | Recomendación inicial                        |
+| ------------------------------- | -------------------------------------------- |
+| Logo horizontal                 | SVG saneado o PNG; referencia 1200 × 400 px  |
+| Logo cuadrado                   | PNG de 512 × 512 px                          |
+| Favicon                         | ICO con 16, 32 y 48 px; SVG opcional saneado |
+| Icono PWA estándar              | PNG de 192 × 192 y 512 × 512 px              |
+| Icono PWA maskable              | PNG de 512 × 512 px con fondo opaco          |
+| Apple touch icon                | PNG de 180 × 180 px                          |
+| Original para generar variantes | PNG cuadrado de 1024 × 1024 px o superior    |
 
 Para maskable, el contenido esencial se mantendrá dentro del círculo central de seguridad de diámetro equivalente al 80 % del lienzo.
 
@@ -347,27 +347,27 @@ No habrá credenciales predeterminadas ni contraseñas como argumentos visibles 
 
 ## 13. Modelo de datos orientativo
 
-| Entidad | Responsabilidad |
-|---|---|
-| users | Identidad, rol, estado y preferencias personales |
-| accounts | Cuentas, moneda y saldo inicial |
-| categories | Categorías personales |
-| transactions | Movimientos previstos o confirmados |
-| transfers | Vinculación de movimientos entre cuentas propias |
-| recurring_rules | Reglas y ocurrencias recurrentes |
-| debts | Capital, condiciones y vencimientos |
-| debt_payments | Desglose de pagos |
-| budgets | Límites por período y categoría |
-| savings_goals | Objetivos personales |
-| savings_contributions | Aportaciones a objetivos |
-| app_settings | Configuración global |
-| media_assets | Recursos visuales almacenados y versiones |
-| mascots | Catálogo y estado de publicación |
-| mascot_assets | Recursos de cada mascota por estado |
-| mascot_messages | Plantillas y condiciones de mensajes |
-| audit_logs | Acciones sensibles y administrativas |
-| sync_operations | Idempotencia y seguimiento de sincronización |
-| invitation_tokens | Enlaces de invitación, separados de la recuperación de contraseña |
+| Entidad               | Responsabilidad                                                   |
+| --------------------- | ----------------------------------------------------------------- |
+| users                 | Identidad, rol, estado y preferencias personales                  |
+| accounts              | Cuentas, moneda y saldo inicial                                   |
+| categories            | Categorías personales                                             |
+| transactions          | Movimientos previstos o confirmados                               |
+| transfers             | Vinculación de movimientos entre cuentas propias                  |
+| recurring_rules       | Reglas y ocurrencias recurrentes                                  |
+| debts                 | Capital, condiciones y vencimientos                               |
+| debt_payments         | Desglose de pagos                                                 |
+| budgets               | Límites por período y categoría                                   |
+| savings_goals         | Objetivos personales                                              |
+| savings_contributions | Aportaciones a objetivos                                          |
+| app_settings          | Configuración global                                              |
+| media_assets          | Recursos visuales almacenados y versiones                         |
+| mascots               | Catálogo y estado de publicación                                  |
+| mascot_assets         | Recursos de cada mascota por estado                               |
+| mascot_messages       | Plantillas y condiciones de mensajes                              |
+| audit_logs            | Acciones sensibles y administrativas                              |
+| sync_operations       | Idempotencia y seguimiento de sincronización                      |
+| invitation_tokens     | Enlaces de invitación, separados de la recuperación de contraseña |
 
 Rediseño sencillo (migración aditiva): lo ya pagado de una deuda antes de usar la aplicación (`debts.paid_before`), a quién se debe pasa a ser opcional, clasificación opcional del gasto (`transactions.spending_type`: necesario, gusto, habitual u otro) y fecha de la primera configuración (`users.setup_completed_at`).
 
