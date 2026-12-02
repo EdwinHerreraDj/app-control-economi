@@ -224,6 +224,16 @@ test('a bill that cost less is paid in full with the real amount', function () {
         ->and(Transaction::query()->where('concept', 'Internet')->whereDate('occurrence_on', '2026-11-28')->count())->toBe(1);
 });
 
+test('the quick form offers the payments of the whole month', function () {
+    $pending = collect($this->getJson(route('quick-add.data'))->assertOk()->json('pending'))
+        ->where('kind', 'expense');
+
+    // Hoy es 2 de diciembre: el alquiler del 30 ya se puede pagar con la
+    // nómina, y lo atrasado de noviembre sigue ahí.
+    expect($pending->where('concept', 'Alquiler')->pluck('date')->all())->toBe(['2026-11-30', '2026-12-30'])
+        ->and($pending->where('concept', 'Internet')->pluck('date')->all())->toBe(['2026-11-28', '2026-12-28']);
+});
+
 test('the quick form says which pending incomes are habitual', function () {
     $pending = collect($this->getJson(route('quick-add.data'))->assertOk()->json('pending'));
 

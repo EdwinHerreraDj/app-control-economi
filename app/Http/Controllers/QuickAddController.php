@@ -31,15 +31,20 @@ class QuickAddController extends Controller
 
         // Cobros y pagos pendientes cercanos: si lo que se apunta es uno de
         // ellos, se confirma ese en lugar de crear otro (no se duplica). Los
-        // ingresos se buscan más adelante: un adelanto de la nómina llega
-        // semanas antes y se descuenta de ella.
+        // pagos, los de todo el mes en curso (el alquiler del día 30 puede
+        // pagarse con la nómina del día 1) y, a final de mes, también los de
+        // los primeros días del siguiente. Los ingresos se buscan más
+        // adelante: un adelanto de la nómina llega semanas antes y se
+        // descuenta de ella.
+        $paymentsUntil = $today->endOfMonth()->addDay()->max($today->addDays(11));
+
         $pending = Transaction::query()->ownedBy($user)
             ->where('status', TransactionStatus::Planned->value)
             ->whereNull('voided_at')
             ->whereIn('kind', [TransactionKind::Income->value, TransactionKind::Expense->value])
             ->where('occurred_on', '>=', $today->subDays(20)->toDateString())
             ->where(fn ($q) => $q
-                ->where('occurred_on', '<', $today->addDays(11)->toDateString())
+                ->where('occurred_on', '<', $paymentsUntil->toDateString())
                 ->orWhere(fn ($q) => $q
                     ->where('kind', TransactionKind::Income->value)
                     ->where('occurred_on', '<', $today->addDays(46)->toDateString())))
