@@ -4,6 +4,7 @@ import {
     Check,
     ChevronLeft,
     ChevronRight,
+    Pencil,
     Plus,
     Repeat,
     RotateCcw,
@@ -41,6 +42,12 @@ type FlowMovement = Movement & {
     planned_on: string | null;
     /** Se puede deshacer el «Ya lo pagué» / «Ya lo cobré». */
     can_unconfirm: boolean;
+    /** Adelanto o parte de un cobro o pago previsto (la nómina). */
+    part_of: { concept: string; date: string } | null;
+    /** En lo pendiente: lo que ya se ha cobrado o pagado de ello. */
+    parts_paid: string | null;
+    /** Quitado de este mes: se puede volver a poner. */
+    omitted: boolean;
 };
 
 type Group = {
@@ -73,6 +80,8 @@ type Props = {
     total: string;
     pending: string;
     groups: Group[];
+    /** Pagos o cobros habituales quitados de este mes. */
+    omitted: FlowMovement[];
     earlier: Earlier[];
     /** Lo pagado (o cobrado) este mes de meses anteriores. */
     paidFromEarlier: string;
@@ -116,6 +125,9 @@ function wordsFor(isExpense: boolean) {
               confirm: 'Ya lo pagué',
               undo: 'No lo he pagado',
               doneNow: 'Pagado este mes',
+              already: 'Ya has pagado',
+              left: 'faltan',
+              partOf: 'Parte de tu',
           }
         : {
               toDo: 'Te queda por cobrar',
@@ -123,6 +135,9 @@ function wordsFor(isExpense: boolean) {
               confirm: 'Ya lo cobré',
               undo: 'No lo he cobrado',
               doneNow: 'Cobrado este mes',
+              already: 'Ya has cobrado',
+              left: 'faltan',
+              partOf: 'Adelanto de tu',
           };
 }
 
@@ -170,6 +185,48 @@ export default function Flows(props: Props) {
         account: movement.account,
         variable: movement.nature === 'variable',
     });
+
+    // Qué pasa al borrar: lo previsto (la nómina, el alquiler) nunca se
+    // pierde sin querer.
+    const deleteTexts = (movement: FlowMovement) => {
+        const day = shortDay(
+            movement.planned_on ?? movement.occurred_on,
+            locale,
+        );
+        const what = isExpense ? 'pago' : 'cobro';
+
+        if (movement.part_of) {
+            return {
+                title: isExpense
+                    ? `¿Quitar este pago de tu ${movement.part_of.concept}?`
+                    : `¿Quitar este adelanto de tu ${movement.part_of.concept}?`,
+                description: `Sus ${format.money(movement.amount)} dejan de contar y vuelven a lo que te falta por ${isExpense ? 'pagar' : 'cobrar'} de tu ${movement.part_of.concept} del ${shortDay(movement.part_of.date, locale)}.`,
+                button: 'Quitar',
+            };
+        }
+
+        if (movement.recurring && movement.status === 'confirmed') {
+            return {
+                title: `¿Quitar «${movement.concept}» del ${day}?`,
+                description: `Es un ${what} habitual: volverá a «${words.toDo}» y dejará de ${isExpense ? 'descontarse de' : 'sumarse a'} tu dinero. Si este mes no lo vas a ${isExpense ? 'pagar' : 'cobrar'}, después puedes quitarlo también.`,
+                button: 'Quitar',
+            };
+        }
+
+        if (movement.recurring) {
+            return {
+                title: `¿Quitar «${movement.concept}» de este mes?`,
+                description: `No contará este mes; los próximos meses seguirá apareciendo. Si te equivocas, puedes volver a ponerlo desde «Quitados de este mes».`,
+                button: 'Quitar de este mes',
+            };
+        }
+
+        return {
+            title: `¿Borrar «${movement.concept}»?`,
+            description: `Desaparecerá de tus ${isExpense ? 'gastos' : 'ingresos'} y tus cuentas se recalcularán al momento.`,
+            button: 'Borrar',
+        };
+    };
 
     const rowActions = {
         onEdit: (movement: FlowMovement) =>
@@ -419,6 +476,52 @@ export default function Flows(props: Props) {
                             ))}
                         </>
                     )}
+
+                    {props.omitted.length > 0 && (
+                        <article className="overflow-hidden rounded-2xl border border-dashed bg-card">
+                            <header className="border-b p-4">
+                                <h3 className="font-semibold">
+                                    Quitados de este mes
+                                </h3>
+                                <p className="text-xs text-muted-foreground">
+                                    {isExpense
+                                        ? 'No cuentan como pagos de este mes. Si fue un error, vuelve a ponerlos.'
+                                        : 'No cuentan como cobros de este mes. Si fue un error, vuelve a ponerlos.'}
+                                </p>
+                            </header>
+                            <ul className="divide-y">
+                                {props.omitted.map((movement) => (
+                                    <li
+                                        key={movement.id}
+                                        className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3 pl-4"
+                                    >
+                                        <span className="min-w-0 flex-1">
+                                            <span className="block truncate text-sm font-medium">
+                                                {movement.concept}
+                                            </span>
+                                            <span className="block text-xs text-muted-foreground">
+                                                {`Del ${shortDay(movement.planned_on ?? movement.occurred_on, locale)} · ${format.money(movement.amount)}`}
+                                            </span>
+                                        </span>
+                                        <Button
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() =>
+                                                quickAction(
+                                                    TransactionController.restore.url(
+                                                        movement.id,
+                                                    ),
+                                                )
+                                            }
+                                        >
+                                            <RotateCcw aria-hidden="true" />
+                                            Volver a ponerlo
+                                        </Button>
+                                    </li>
+                                ))}
+                            </ul>
+                        </article>
+                    )}
                 </section>
 
                 {/* Meses anteriores: lo que quedó pendiente y lo que de ellos
@@ -520,12 +623,10 @@ export default function Flows(props: Props) {
                     {sheet?.type === 'delete' && (
                         <>
                             <DialogTitle>
-                                ¿Borrar «{sheet.movement.concept}»?
+                                {deleteTexts(sheet.movement).title}
                             </DialogTitle>
                             <DialogDescription>
-                                Desaparecerá de tus{' '}
-                                {isExpense ? 'gastos' : 'ingresos'} y tus
-                                cuentas se recalcularán al momento.
+                                {deleteTexts(sheet.movement).description}
                             </DialogDescription>
                             <DialogFooter className="gap-2">
                                 <DialogClose asChild>
@@ -545,7 +646,7 @@ export default function Flows(props: Props) {
                                         setSheet(null);
                                     }}
                                 >
-                                    Borrar
+                                    {deleteTexts(sheet.movement).button}
                                 </Button>
                             </DialogFooter>
                         </>
@@ -710,24 +811,20 @@ function PendingCard({
                                                 ? `Pendiente desde el ${shortDay(movement.occurred_on, locale)}`
                                                 : `Para el ${shortDay(movement.occurred_on, locale)}`}
                                         </span>
+                                        {movement.parts_paid && (
+                                            <span className="block text-xs text-muted-foreground">
+                                                {`${words.already} ${format.money(movement.parts_paid)} · ${words.left} ${format.money(movement.amount)}`}
+                                            </span>
+                                        )}
                                     </span>
                                     <span className="shrink-0 text-sm font-semibold text-muted-foreground tabular-nums">
                                         {format.money(movement.amount)}
                                     </span>
                                 </button>
-                                {!movement.debt_managed && (
-                                    <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        className="size-9 shrink-0 text-muted-foreground"
-                                        aria-label={`Borrar ${movement.concept}`}
-                                        onClick={() =>
-                                            actions.onDelete(movement)
-                                        }
-                                    >
-                                        <Trash2 aria-hidden="true" />
-                                    </Button>
-                                )}
+                                <RowButtons
+                                    movement={movement}
+                                    actions={actions}
+                                />
                             </div>
                             {!movement.debt_managed && (
                                 <div className="pb-2">
@@ -799,6 +896,11 @@ function DoneRow({
                         <span className="block truncate text-sm font-medium">
                             {movement.concept}
                         </span>
+                        {movement.part_of && (
+                            <span className="block text-xs text-muted-foreground">
+                                {`${words.partOf} ${movement.part_of.concept} del ${shortDay(movement.part_of.date, locale)}`}
+                            </span>
+                        )}
                         {(otherMonth || showCategory) && (
                             <span className="block text-xs text-muted-foreground">
                                 {[
@@ -832,17 +934,7 @@ function DoneRow({
                         {sign} {format.money(movement.amount)}
                     </span>
                 </button>
-                {!movement.debt_managed && (
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        className="size-9 shrink-0 text-muted-foreground"
-                        aria-label={`Borrar ${movement.concept}`}
-                        onClick={() => actions.onDelete(movement)}
-                    >
-                        <Trash2 aria-hidden="true" />
-                    </Button>
-                )}
+                <RowButtons movement={movement} actions={actions} />
             </div>
             {movement.can_unconfirm && (
                 <div className="pb-2">
@@ -858,5 +950,42 @@ function DoneRow({
                 </div>
             )}
         </li>
+    );
+}
+
+/** Editar y borrar, siempre a la vista. */
+function RowButtons({
+    movement,
+    actions,
+}: {
+    movement: FlowMovement;
+    actions: RowActions;
+}) {
+    // Las cuotas de deudas se cambian desde la deuda.
+    if (movement.debt_managed) {
+        return null;
+    }
+
+    return (
+        <>
+            <Button
+                variant="ghost"
+                size="icon"
+                className="size-9 shrink-0 text-muted-foreground"
+                aria-label={`Editar ${movement.concept}`}
+                onClick={() => actions.onEdit(movement)}
+            >
+                <Pencil aria-hidden="true" />
+            </Button>
+            <Button
+                variant="ghost"
+                size="icon"
+                className="size-9 shrink-0 text-muted-foreground"
+                aria-label={`Borrar ${movement.concept}`}
+                onClick={() => actions.onDelete(movement)}
+            >
+                <Trash2 aria-hidden="true" />
+            </Button>
+        </>
     );
 }

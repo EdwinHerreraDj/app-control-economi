@@ -102,6 +102,15 @@ En estos dos apartados cada movimiento cuenta en el mes al que pertenece: el de 
 
 Un «Ya lo pagué» o «Ya lo cobré» marcado por error se deshace con «No lo he pagado» («No lo he cobrado»): vuelve a estar pendiente con su fecha prevista y deja de contar en el saldo. Solo se ofrece en lo que estaba previsto; un gasto apuntado directamente se edita o se borra.
 
+Cada fila tiene a la vista «Editar» y «Borrar», y borrar nunca hace desaparecer lo previsto:
+
+- Una parte o un adelanto se borra y su importe vuelve a lo que falta. Lo mismo pasa con «No lo he cobrado» en un adelanto, y cambiar su importe ajusta lo que falta.
+- Un pago o cobro habitual ya hecho vuelve a pendiente.
+- Uno pendiente se quita solo de ese mes y aparece en «Quitados de este mes», con «Volver a ponerlo».
+- Los pagos y cobros habituales que falten se regeneran al abrir Inicio, Gastos, Ingresos o Mis pagos, sin depender solo de la tarea programada.
+
+Un adelanto se ve como «Adelanto de tu Nómina del 1 dic» y la nómina pendiente, como «Ya has cobrado 607,43 € · faltan 692,57 €».
+
 Colores con significado, siempre con texto o icono: verde lo que entra, rosa lo que sale, azul lo ahorrado, ámbar avisos y pendientes, y un índigo-violeta vivo como color principal.
 
 ### Primeros pasos
@@ -115,6 +124,8 @@ Responde a cinco preguntas: cuánto tengo para gastar (y, aparte, cuánto tengo 
 Se separan siempre el dinero disponible, lo que se espera recibir, los pagos pendientes, las deudas y lo que podría quedar a final de mes. Esa última cifra es una estimación etiquetada como tal: un cobro o pago previsto nunca se suma ni se resta del dinero disponible hasta confirmarlo. Se distinguen también los datos pendientes de sincronizar.
 
 La previsión se organiza según el día de cobro del ingreso fijo principal (normalmente la nómina). Si llega a principios de mes (hasta el día 10), cubre el mes entero desde el día 1, porque la mayoría de pagos se concentran en esos días; si llega más tarde, cubre desde ese día hasta el siguiente cobro. Inicio muestra lo que queda por pagar hasta cobrar (y lo que quedaría del dinero de hoy) y lo que tendrá que cubrir la próxima nómina, con un veredicto claro: si alcanza para todos los pagos y cuotas, cuánto sobraría o cuánto faltaría, y si lo que quede antes de cobrar compensaría la diferencia. Las cuotas de deudas cuentan como pagos de cada mes según su calendario. Sin ingreso fijo, se usa el mes natural y se invita a apuntarlo.
+
+La tarjeta «¿Te alcanza para diciembre?» hace el balance del mes con el dinero de hoy. Suma a lo que tienes lo que te falta por cobrar (también lo que queda de la nómina tras un adelanto) y resta lo que queda por pagar. Lo pendiente de meses anteriores («Te queda por pagar de noviembre») va separado de lo de este mes. Cada línea tiene su «Ya lo pagué» o «Ya lo cobré». Mientras el periodo de la nómina está en curso, esta tarjeta sustituye al veredicto de la nómina, para no comparar solo lo que falta por cobrar con lo que falta por pagar sin contar el dinero que ya tienes. La tarjeta de la próxima nómina queda para el ciclo siguiente. «Te toca pagar pronto» se agrupa por mes («Pendiente de noviembre», «De diciembre»).
 
 ### Apuntar en segundos
 

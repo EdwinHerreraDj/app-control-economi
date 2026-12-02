@@ -6,6 +6,7 @@ use App\Enums\AccountType;
 use App\Enums\CategoryKind;
 use App\Enums\TransactionKind;
 use App\Enums\TransactionStatus;
+use App\Finance\RecurringGenerator;
 use App\Models\Account;
 use App\Models\Category;
 use App\Models\Transaction;
@@ -48,6 +49,9 @@ class CategoryFlowController extends Controller
     {
         /** @var User $user */
         $user = $request->user();
+        // Si falta algún cobro o pago habitual (la nómina de este mes), vuelve
+        // a aparecer como pendiente.
+        app(RecurringGenerator::class)->forUser($user);
         $current = $user->today()->startOfMonth();
         $requested = (string) $request->query('month', '');
         $month = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $requested)
@@ -69,6 +73,18 @@ class CategoryFlowController extends Controller
             ->where(fn (Builder $q) => $this->belongsBetween($q, $from, $until))
             ->orderByDesc('occurred_on')
             ->orderByDesc('id')
+            ->get();
+
+        // Pagos y cobros habituales quitados de este mes: se pueden volver a
+        // poner si fue un error.
+        $omitted = Transaction::query()->ownedBy($user)
+            ->where('kind', $kind->value)
+            ->where('status', TransactionStatus::Planned->value)
+            ->whereNotNull('voided_at')
+            ->where('void_reason', Transaction::OMITTED)
+            ->where(fn (Builder $q) => $this->belongsBetween($q, $from, $until))
+            ->with(['account:id,name', 'category:id,name,icon,color'])
+            ->orderBy('occurred_on')
             ->get();
 
         $categoryKind = $kind === TransactionKind::Income ? CategoryKind::Income : CategoryKind::Expense;
@@ -116,6 +132,7 @@ class CategoryFlowController extends Controller
             'total' => Money::toDecimal($this->sum($movements, TransactionStatus::Confirmed), $currency),
             'pending' => Money::toDecimal($this->sum($movements, TransactionStatus::Planned), $currency),
             'groups' => $groups,
+            'omitted' => $omitted->map(fn (Transaction $t) => $this->present($t, $t->category))->values(),
             // Solo en el mes en curso: lo de meses anteriores que aún queda
             // pendiente y lo que de ellos se ha pagado este mes.
             'earlier' => array_map(fn (array $item) => array_diff_key($item, ['paid_minor' => true]), $earlier),
@@ -200,7 +217,10 @@ class CategoryFlowController extends Controller
         return Transaction::query()->ownedBy($user)
             ->where('kind', $kind->value)
             ->whereNull('voided_at')
-            ->with('account:id,name');
+            // Para decir «Adelanto de tu Nómina del 1 dic» y, en lo
+            // pendiente, cuánto se ha cobrado ya de ello.
+            ->with(['account:id,name', 'partOf:id,concept,occurrence_on,occurred_on'])
+            ->withSum(['parts as parts_sum' => fn (Builder $q) => $q->whereNull('voided_at')], 'amount');
     }
 
     /**
@@ -253,6 +273,18 @@ class CategoryFlowController extends Controller
             // «No lo he pagado»: solo lo que estaba previsto y se marcó como
             // hecho (las cuotas de deudas se deshacen desde la deuda).
             'can_unconfirm' => $confirmed && $t->occurrence_on !== null && ! $fromDebt,
+            // Adelanto o parte de un cobro o pago previsto (la nómina).
+            'part_of' => $t->partOf !== null ? [
+                'concept' => $t->partOf->concept,
+                'date' => ($t->partOf->occurrence_on ?? $t->partOf->occurred_on)->toDateString(),
+            ] : null,
+            // En lo pendiente: lo que ya se ha cobrado o pagado de ello.
+            'parts_paid' => (int) ($t->parts_sum ?? 0) > 0
+                ? Money::toDecimal((int) $t->parts_sum, $t->currency)
+                : null,
+            // Pago o cobro habitual: al borrarlo no desaparece, vuelve a
+            // estar pendiente (o se quita de ese mes y se puede recuperar).
+            'omitted' => $t->isOmitted(),
             'account' => ['id' => $t->account->id, 'name' => $t->account->name],
             'category' => $category
                 ? ['id' => $category->id, 'name' => $category->name, 'icon' => $category->icon, 'color' => $category->color]

@@ -118,6 +118,10 @@ class MoneyOverview
                 'pending_installments' => $money($pendingInstallments),
                 'total' => $money($month['spent'] + $month['debt_paid'] + $expectedOut),
             ],
+            // ¿Te alcanza este mes? Lo que tienes, más lo que te falta por
+            // cobrar, menos lo que queda por pagar: lo atrasado del mes
+            // anterior por un lado y lo de este mes por otro.
+            'month_balance' => $this->monthBalance($user, $available, $today, $monthStart, $monthEnd),
             // Previsión pensada en el día de cobro: lo que hay que cubrir hasta
             // la próxima nómina y lo que tendrá que cubrir esa nómina.
             ...$this->payCycleForecast($user, $available),
@@ -127,6 +131,56 @@ class MoneyOverview
                 'estimate' => $money($available + $expectedIn - $expectedOut),
                 'until' => $monthEnd->toDateString(),
             ],
+        ];
+    }
+
+    /**
+     * Balance del mes en curso con el dinero de hoy: lo que falta por cobrar
+     * (también lo atrasado, como la parte de la nómina que queda tras un
+     * adelanto) y lo que falta por pagar, separando lo que quedó pendiente
+     * de meses anteriores de lo que es de este mes. Es una previsión.
+     *
+     * @return array<string, mixed>
+     */
+    private function monthBalance(User $user, int $available, CarbonImmutable $today, CarbonImmutable $monthStart, CarbonImmutable $monthEnd): array
+    {
+        $currency = (string) $user->currency;
+        $money = fn (int $minor) => Money::toDecimal($minor, $currency);
+        $start = $monthStart->toDateString();
+
+        $incomes = $this->planned($user, TransactionKind::Income, $monthEnd, $today);
+        $payments = array_map(
+            fn (array $item) => [...$item, 'type' => 'payment'],
+            $this->planned($user, TransactionKind::Expense, $monthEnd, $today),
+        );
+        $installments = array_map(
+            fn (array $item) => [...$item, 'type' => 'installment'],
+            $this->debtSchedule($user, $today, $monthEnd, true),
+        );
+
+        // Lo de meses anteriores: su fecha es anterior al día 1 de este mes.
+        $isPrevious = fn (array $item) => $item['date'] !== null && $item['date'] < $start;
+        $items = [...$payments, ...$installments];
+        usort($items, fn (array $a, array $b) => ($a['date'] ?? '9999') <=> ($b['date'] ?? '9999'));
+        $previous = array_values(array_filter($items, $isPrevious));
+        $current = array_values(array_filter($items, fn (array $item) => ! $isPrevious($item)));
+
+        $sum = fn (array $list) => array_sum(array_column($list, 'minor'));
+        $clean = fn (array $list) => array_map(
+            fn (array $item) => array_diff_key($item, ['minor' => true, 'date_minor' => true]),
+            $list,
+        );
+        $toCollect = $sum($incomes);
+
+        return [
+            'month' => $monthStart->format('Y-m'),
+            'until' => $monthEnd->toDateString(),
+            'available' => $money($available),
+            'to_collect' => $money($toCollect),
+            'incomes' => $clean($incomes),
+            'previous' => ['total' => $money($sum($previous)), 'items' => $clean($previous)],
+            'current' => ['total' => $money($sum($current)), 'items' => $clean($current)],
+            'left' => $money($available + $toCollect - $sum($previous) - $sum($current)),
         ];
     }
 
@@ -168,6 +222,7 @@ class MoneyOverview
             ->whereNull('voided_at')
             ->where('occurred_on', '<', $until->addDay()->toDateString())
             ->with(['account:id,name', 'category:id,name,icon,color'])
+            ->withSum(['parts as parts_sum' => fn ($q) => $q->whereNull('voided_at')], 'amount')
             ->orderBy('occurred_on')
             ->limit(50)
             ->get()
@@ -175,6 +230,8 @@ class MoneyOverview
                 'id' => $t->id,
                 'concept' => $t->concept,
                 'amount' => Money::toDecimal($t->amount, $t->currency),
+                // Lo ya cobrado o pagado de ello (un adelanto de la nómina).
+                'parts_paid' => (int) ($t->parts_sum ?? 0) > 0 ? Money::toDecimal((int) $t->parts_sum, $t->currency) : null,
                 'date' => $t->occurred_on->toDateString(),
                 'overdue' => $t->occurred_on->toDateString() < $today->toDateString(),
                 'account' => ['id' => $t->account->id, 'name' => $t->account->name],

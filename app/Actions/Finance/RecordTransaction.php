@@ -86,7 +86,27 @@ class RecordTransaction
 
         $this->guardCategory($transaction->kind, $data['category']);
 
-        $transaction->update($this->attributes([...$data, 'kind' => $transaction->kind]));
+        DB::transaction(function () use ($transaction, $data) {
+            // Cambiar el importe de un adelanto (o de una parte de un recibo)
+            // cambia lo que falta: el total previsto es el mismo.
+            $parent = $this->pendingParent($transaction);
+
+            if ($parent !== null && $data['amount'] !== $transaction->amount) {
+                $left = $parent->amount - ($data['amount'] - $transaction->amount);
+
+                if ($left < 1) {
+                    throw ValidationException::withMessages([
+                        'amount' => $transaction->kind === TransactionKind::Income
+                            ? 'Es más de lo que te faltaba por cobrar de '.$parent->concept.'. Márcalo como cobrado entero.'
+                            : 'Es más de lo que te faltaba por pagar de '.$parent->concept.'. Márcalo como pagado entero.',
+                    ]);
+                }
+
+                $parent->update(['amount' => $left]);
+            }
+
+            $transaction->update($this->attributes([...$data, 'kind' => $transaction->kind]));
+        });
     }
 
     /**
@@ -117,6 +137,13 @@ class RecordTransaction
         $this->guardEditable($transaction);
 
         if ($transaction->status === TransactionStatus::Planned) {
+            return;
+        }
+
+        // Un adelanto que no llegó: su importe vuelve a lo que falta.
+        if ($this->pendingParent($transaction) !== null) {
+            $this->mergeIntoParent($transaction);
+
             return;
         }
 
@@ -209,6 +236,9 @@ class RecordTransaction
                 // Un adelanto de la nómina de diciembre es de diciembre,
                 // aunque llegue antes.
                 'occurrence_on' => $date->toDateString(),
+                // Enlazada a lo previsto: si se borra o se deshace, su
+                // importe vuelve a lo que falta.
+                'part_of_id' => $planned->id,
                 'status' => TransactionStatus::Confirmed,
                 'concept' => $planned->concept,
                 'notes' => 'Parte de '.$planned->concept.' del '.$date->format('d/m/Y'),
@@ -230,20 +260,88 @@ class RecordTransaction
     }
 
     /**
-     * Borra un ingreso o gasto. Si era una fecha de un pago habitual, se
-     * marca como omitida en lugar de borrarla, para que no vuelva a aparecer.
+     * Borra un ingreso o gasto sin perder lo que estaba previsto:
+     *
+     * - Una parte (un adelanto): se borra y su importe vuelve a lo que falta.
+     * - Un pago o cobro habitual ya hecho: vuelve a estar pendiente (la
+     *   nómina de este mes no desaparece por borrar el cobro).
+     * - Un pago o cobro habitual pendiente: se quita de ese mes («Este no») y
+     *   se puede volver a poner.
+     * - Lo demás se borra.
+     *
+     * @return 'part'|'reopened'|'omitted'|'deleted'
      */
-    public function delete(Transaction $transaction): void
+    public function delete(Transaction $transaction): string
     {
         $this->guardEditable($transaction);
 
-        if ($transaction->recurring_rule_id !== null && $transaction->status === TransactionStatus::Planned) {
-            $transaction->update(['voided_at' => now(), 'void_reason' => 'Omitido']);
+        if ($this->pendingParent($transaction) !== null) {
+            $this->mergeIntoParent($transaction);
 
-            return;
+            return 'part';
+        }
+
+        if ($transaction->recurring_rule_id !== null) {
+            if ($transaction->status === TransactionStatus::Confirmed) {
+                $this->unconfirm($transaction);
+
+                return 'reopened';
+            }
+
+            $transaction->update(['voided_at' => now(), 'void_reason' => Transaction::OMITTED]);
+
+            return 'omitted';
         }
 
         $transaction->delete();
+
+        return 'deleted';
+    }
+
+    /**
+     * «Volver a ponerlo»: un pago o cobro quitado de un mes vuelve a estar
+     * pendiente.
+     */
+    public function restore(Transaction $transaction): void
+    {
+        if (! $transaction->isOmitted()) {
+            throw ValidationException::withMessages([
+                'transaction' => 'Solo se puede volver a poner un pago o cobro que se quitó de un mes.',
+            ]);
+        }
+
+        $transaction->update(['voided_at' => null, 'void_reason' => null]);
+    }
+
+    /**
+     * Lo previsto (aún pendiente) del que este movimiento es una parte.
+     */
+    private function pendingParent(Transaction $transaction): ?Transaction
+    {
+        if ($transaction->part_of_id === null) {
+            return null;
+        }
+
+        $parent = Transaction::query()->ownedBy($transaction->user_id)
+            ->whereKey($transaction->part_of_id)
+            ->where('status', TransactionStatus::Planned->value)
+            ->whereNull('voided_at')
+            ->first();
+
+        return $parent;
+    }
+
+    /**
+     * Borra una parte y devuelve su importe a lo que falta por cobrar o
+     * pagar. Si lo previsto ya está completo, solo se borra la parte.
+     */
+    private function mergeIntoParent(Transaction $part): void
+    {
+        DB::transaction(function () use ($part) {
+            $parent = $this->pendingParent($part);
+            $parent?->update(['amount' => $parent->amount + $part->amount]);
+            $part->delete();
+        });
     }
 
     /**

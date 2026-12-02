@@ -9,7 +9,7 @@ import {
     PiggyBank,
     Sparkles,
 } from 'lucide-react';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { CategoryIcon } from '@/components/finance/category-badge';
 import { MascotCompanion } from '@/components/mascot/mascot-companion';
 import { PendingSyncNotice } from '@/components/offline/pending-sync-notice';
@@ -36,6 +36,31 @@ import type { MascotCompanionData } from '@/types/branding';
 type Upcoming = PendingItem & {
     category: { name: string; icon: string; color: string } | null;
     recurring: boolean;
+    /** Lo ya cobrado o pagado de ello (un adelanto de la nómina). */
+    parts_paid?: string | null;
+};
+
+/** Algo que queda por pagar este mes: un pago fijo o una cuota. */
+type BalanceItem =
+    | (Upcoming & { type: 'payment' })
+    | {
+          type: 'installment';
+          id: number;
+          concept: string;
+          amount: string;
+          date: string | null;
+          overdue: boolean;
+      };
+
+type MonthBalance = {
+    month: string;
+    until: string;
+    available: string;
+    to_collect: string;
+    incomes: Upcoming[];
+    previous: { total: string; items: BalanceItem[] };
+    current: { total: string; items: BalanceItem[] };
+    left: string;
 };
 
 type Props = {
@@ -62,6 +87,7 @@ type Props = {
             installments: InstallmentItem[];
         };
         debts: { owed: string; count: number };
+        month_balance: MonthBalance;
         until_payday: {
             until: string;
             payments: string;
@@ -139,6 +165,272 @@ function shortDate(date: string, locale: string): string {
         month: 'long',
         timeZone: 'UTC',
     }).format(new Date(Date.UTC(y, m - 1, d)));
+}
+
+/** Mes anterior al dado («2026-12» → «2026-11»). */
+function previousMonth(month: string): string {
+    const [year, number] = month.split('-').map(Number);
+    const date = new Date(Date.UTC(year, number - 2, 1));
+
+    return date.toISOString().slice(0, 7);
+}
+
+/**
+ * Lista de pagos o cobros pendientes con su botón para marcarlos. Muestra
+ * los primeros y el resto al pedirlo.
+ */
+function BalanceList({
+    items,
+    kind,
+    locale,
+    onPay,
+    onCollect,
+    onInstallment,
+}: {
+    items: (BalanceItem | (Upcoming & { type: 'income' }))[];
+    kind: 'pay' | 'collect';
+    locale: string;
+    onPay: (item: PendingItem) => void;
+    onCollect: (item: PendingItem) => void;
+    onInstallment: (item: InstallmentItem) => void;
+}) {
+    const format = useFormat();
+    const [open, setOpen] = useState(false);
+    const shown = open ? items : items.slice(0, 4);
+
+    return (
+        <>
+            <ul className="mt-1 divide-y rounded-xl border">
+                {shown.map((item) => (
+                    <li
+                        key={`${item.type}-${item.id}-${item.date ?? 'mes'}`}
+                        className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5 text-sm"
+                    >
+                        {/* En el móvil, el texto ocupa la fila entera y el
+                            importe y el botón pasan debajo. */}
+                        <div className="min-w-0 flex-1 basis-full sm:basis-0">
+                            <p className="truncate font-medium">
+                                {item.concept}
+                            </p>
+                            <p
+                                className={cn(
+                                    'text-xs first-letter:uppercase',
+                                    item.overdue
+                                        ? 'text-warning'
+                                        : 'text-muted-foreground',
+                                )}
+                            >
+                                {item.type === 'installment' ? 'Cuota · ' : ''}
+                                {item.date
+                                    ? item.overdue
+                                        ? `pendiente desde el ${shortDate(item.date, locale)}`
+                                        : `el ${shortDate(item.date, locale)}`
+                                    : 'este mes'}
+                                {'parts_paid' in item && item.parts_paid
+                                    ? ` · ya has ${kind === 'collect' ? 'cobrado' : 'pagado'} ${format.money(item.parts_paid)}`
+                                    : ''}
+                            </p>
+                        </div>
+                        <span
+                            className={cn(
+                                'ml-auto font-semibold tabular-nums',
+                                kind === 'collect' && 'text-income',
+                            )}
+                        >
+                            {kind === 'collect' ? '+ ' : ''}
+                            {format.money(item.amount)}
+                        </span>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-8"
+                            onClick={() => {
+                                if (item.type === 'installment') {
+                                    onInstallment({
+                                        ...item,
+                                        date: item.date ?? '',
+                                    });
+                                } else if (kind === 'collect') {
+                                    onCollect(item);
+                                } else {
+                                    onPay(item);
+                                }
+                            }}
+                        >
+                            {item.type === 'installment'
+                                ? 'Pagué la cuota'
+                                : kind === 'collect'
+                                  ? 'Ya lo cobré'
+                                  : 'Ya lo pagué'}
+                        </Button>
+                    </li>
+                ))}
+            </ul>
+            {items.length > 4 && (
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    className="w-full"
+                    onClick={() => setOpen((value) => !value)}
+                >
+                    {open ? 'Ver menos' : `Ver los ${items.length}`}
+                </Button>
+            )}
+        </>
+    );
+}
+
+/**
+ * ¿Te alcanza este mes? Lo que tienes, más lo que te falta por cobrar (la
+ * nómina, o lo que queda de ella tras un adelanto), menos lo que queda por
+ * pagar: lo atrasado del mes anterior aparte de lo de este mes.
+ */
+function MonthBalanceCard({
+    balance,
+    locale,
+    onPay,
+    onCollect,
+    onInstallment,
+}: {
+    balance: MonthBalance;
+    locale: string;
+    onPay: (item: PendingItem) => void;
+    onCollect: (item: PendingItem) => void;
+    onInstallment: (item: InstallmentItem) => void;
+}) {
+    const format = useFormat();
+    const decimals = format.preferences.currency_decimals ?? 2;
+    const leftMinor = toMinor(balance.left, decimals);
+    const enough = leftMinor >= 0;
+    const month = monthName(balance.month, locale);
+    const prev = balance.previous.items;
+    // «De noviembre» si todo lo atrasado es del mes anterior; si viene de
+    // más atrás, «de meses anteriores».
+    const prevMonth = previousMonth(balance.month);
+    const prevLabel = prev.every((item) => item.date?.slice(0, 7) === prevMonth)
+        ? `de ${monthName(prevMonth, locale)}`
+        : 'de meses anteriores';
+    const lists = { locale, onPay, onCollect, onInstallment };
+    const row = 'flex justify-between gap-3';
+
+    return (
+        <Card>
+            <h2 className="font-semibold">¿Te alcanza para {month}?</h2>
+
+            <div
+                role="status"
+                className={cn(
+                    'mt-3 flex items-start gap-3 rounded-2xl p-3.5 text-sm font-medium',
+                    enough
+                        ? 'bg-income-soft text-income'
+                        : 'bg-warning-soft text-warning',
+                )}
+            >
+                {enough ? (
+                    <CircleCheck
+                        className="mt-0.5 size-5 shrink-0"
+                        aria-hidden="true"
+                    />
+                ) : (
+                    <AlertCircle
+                        className="mt-0.5 size-5 shrink-0"
+                        aria-hidden="true"
+                    />
+                )}
+                <p>
+                    {enough
+                        ? `Sí. Con lo que tienes y lo que te falta por cobrar pagas todo lo de ${month}${prev.length > 0 ? ` y lo pendiente ${prevLabel}` : ''}, y te quedarían ${format.money(balance.left)}.`
+                        : `Con lo que tienes y lo que te falta por cobrar te faltarían ${format.money(balance.left.replace('-', ''))} para pagar todo lo de ${month}${prev.length > 0 ? ` y lo pendiente ${prevLabel}` : ''}.`}
+                </p>
+            </div>
+
+            <dl className="mt-4 grid gap-3 text-sm">
+                <div className={row}>
+                    <dt>Tienes ahora</dt>
+                    <dd className="font-semibold tabular-nums">
+                        {format.money(balance.available)}
+                    </dd>
+                </div>
+
+                {balance.incomes.length > 0 && (
+                    <div>
+                        <div className={row}>
+                            <dt>Te falta por cobrar</dt>
+                            <dd className="font-semibold text-income tabular-nums">
+                                + {format.money(balance.to_collect)}
+                            </dd>
+                        </div>
+                        <BalanceList
+                            items={balance.incomes.map((item) => ({
+                                ...item,
+                                type: 'income' as const,
+                            }))}
+                            kind="collect"
+                            {...lists}
+                        />
+                    </div>
+                )}
+
+                {prev.length > 0 && (
+                    <div>
+                        <div className={row}>
+                            <dt className="text-warning">
+                                Te queda por pagar {prevLabel}
+                            </dt>
+                            <dd className="font-semibold text-warning tabular-nums">
+                                − {format.money(balance.previous.total)}
+                            </dd>
+                        </div>
+                        <BalanceList items={prev} kind="pay" {...lists} />
+                    </div>
+                )}
+
+                <div>
+                    <div className={row}>
+                        <dt>Te queda por pagar de {month}</dt>
+                        <dd className="font-semibold text-expense tabular-nums">
+                            − {format.money(balance.current.total)}
+                        </dd>
+                    </div>
+                    {balance.current.items.length > 0 ? (
+                        <BalanceList
+                            items={balance.current.items}
+                            kind="pay"
+                            {...lists}
+                        />
+                    ) : (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                            No te quedan pagos fijos ni cuotas este mes.
+                        </p>
+                    )}
+                </div>
+
+                <div
+                    className={cn(
+                        row,
+                        'rounded-xl px-3 py-2.5',
+                        enough ? 'bg-income-soft' : 'bg-warning-soft',
+                    )}
+                >
+                    <dt className="font-medium">
+                        {enough ? 'Te quedarían' : 'Te faltarían'}
+                    </dt>
+                    <dd
+                        className={cn(
+                            'text-lg font-semibold tabular-nums',
+                            enough ? 'text-income' : 'text-warning',
+                        )}
+                    >
+                        {format.money(balance.left.replace('-', ''))}
+                    </dd>
+                </div>
+            </dl>
+            <p className="mt-2 text-xs text-muted-foreground">
+                Es una previsión: cuenta tus pagos fijos y cuotas pendientes;
+                los gastos sueltos que hagas se irán restando de lo que tienes.
+            </p>
+        </Card>
+    );
 }
 
 /**
@@ -714,20 +1006,38 @@ export default function Dashboard({
                     </p>
                 </Card>
 
-                {/* Previsión según el día de cobro. */}
-                {overview.until_payday && (
-                    <UntilPaydayCard
-                        until={overview.until_payday}
-                        income={overview.next_cycle.income}
-                        payday={overview.next_cycle.payday}
+                {/* ¿Te alcanza este mes? Lo atrasado y lo de este mes, aparte. */}
+                <MonthBalanceCard
+                    balance={overview.month_balance}
+                    locale={format.preferences.number_locale}
+                    onPay={setPaying}
+                    onCollect={setCollecting}
+                    onInstallment={setInstallment}
+                />
+
+                {/* Previsión según el día de cobro. Si el cobro es a mitad de
+                    mes, lo que hay que cubrir hasta entonces; la tarjeta de
+                    este mes ya cubre el caso de cobrar a primeros. */}
+                {overview.until_payday &&
+                    overview.until_payday.until <
+                        overview.month_balance.until && (
+                        <UntilPaydayCard
+                            until={overview.until_payday}
+                            income={overview.next_cycle.income}
+                            payday={overview.next_cycle.payday}
+                            locale={format.preferences.number_locale}
+                        />
+                    )}
+                {/* Lo que tendrán que cubrir tus próximos ingresos. Mientras el
+                    periodo de este cobro está en curso, ya lo cuenta la
+                    tarjeta de este mes con el dinero que tienes. */}
+                {!overview.next_cycle.in_progress && (
+                    <NextMonthCard
+                        next={overview.next_cycle}
                         locale={format.preferences.number_locale}
+                        carryOver={overview.until_payday?.left ?? null}
                     />
                 )}
-                <NextMonthCard
-                    next={overview.next_cycle}
-                    locale={format.preferences.number_locale}
-                    carryOver={overview.until_payday?.left ?? null}
-                />
 
                 {/* 4. ¿Qué tengo que pagar próximamente? */}
                 <Card>
@@ -753,55 +1063,64 @@ export default function Dashboard({
                         </p>
                     ) : (
                         <ul className="mt-2 divide-y">
-                            {toPay.slice(0, 5).map((item) => (
-                                <li
-                                    key={`${item.type}-${item.id}`}
-                                    className="flex items-center gap-3 py-3"
-                                >
-                                    <CalendarClock
-                                        className={cn(
-                                            'size-5 shrink-0',
-                                            item.overdue
-                                                ? 'text-destructive'
-                                                : 'text-muted-foreground',
-                                        )}
-                                        aria-hidden="true"
-                                    />
-                                    <div className="min-w-0 flex-1">
-                                        <p className="truncate font-medium">
-                                            {item.concept}
-                                        </p>
-                                        <p
+                            {toPay.slice(0, 5).map((item, index, list) => (
+                                <Fragment key={`${item.type}-${item.id}`}>
+                                    {/* Cada mes, con su nombre: lo atrasado del
+                                        anterior no se mezcla con lo de este. */}
+                                    {item.date.slice(0, 7) !==
+                                        list[index - 1]?.date.slice(0, 7) && (
+                                        <li className="pt-3 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                                            {item.date.slice(0, 7) < month.month
+                                                ? `Pendiente de ${monthName(item.date.slice(0, 7), format.preferences.number_locale)}`
+                                                : `De ${monthName(item.date.slice(0, 7), format.preferences.number_locale)}`}
+                                        </li>
+                                    )}
+                                    <li className="flex items-center gap-3 py-3">
+                                        <CalendarClock
                                             className={cn(
-                                                'text-xs first-letter:uppercase',
+                                                'size-5 shrink-0',
                                                 item.overdue
                                                     ? 'text-destructive'
                                                     : 'text-muted-foreground',
                                             )}
-                                        >
-                                            {when(item.date, item.overdue)}
-                                        </p>
-                                    </div>
-                                    <div className="flex flex-col items-end gap-1">
-                                        <span className="font-semibold tabular-nums">
-                                            {format.money(item.amount)}
-                                        </span>
-                                        <Button
-                                            size="sm"
-                                            variant="outline"
-                                            className="h-8"
-                                            onClick={() =>
-                                                item.type === 'payment'
-                                                    ? setPaying(item)
-                                                    : setInstallment(item)
-                                            }
-                                        >
-                                            {item.type === 'payment'
-                                                ? 'Ya lo pagué'
-                                                : 'Pagué la cuota'}
-                                        </Button>
-                                    </div>
-                                </li>
+                                            aria-hidden="true"
+                                        />
+                                        <div className="min-w-0 flex-1">
+                                            <p className="truncate font-medium">
+                                                {item.concept}
+                                            </p>
+                                            <p
+                                                className={cn(
+                                                    'text-xs first-letter:uppercase',
+                                                    item.overdue
+                                                        ? 'text-destructive'
+                                                        : 'text-muted-foreground',
+                                                )}
+                                            >
+                                                {when(item.date, item.overdue)}
+                                            </p>
+                                        </div>
+                                        <div className="flex flex-col items-end gap-1">
+                                            <span className="font-semibold tabular-nums">
+                                                {format.money(item.amount)}
+                                            </span>
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                className="h-8"
+                                                onClick={() =>
+                                                    item.type === 'payment'
+                                                        ? setPaying(item)
+                                                        : setInstallment(item)
+                                                }
+                                            >
+                                                {item.type === 'payment'
+                                                    ? 'Ya lo pagué'
+                                                    : 'Pagué la cuota'}
+                                            </Button>
+                                        </div>
+                                    </li>
+                                </Fragment>
                             ))}
                         </ul>
                     )}

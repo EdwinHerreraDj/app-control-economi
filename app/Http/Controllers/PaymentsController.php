@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Enums\CategoryKind;
 use App\Enums\Frequency;
 use App\Finance\MoneyOverview;
+use App\Finance\RecurringGenerator;
 use App\Models\Account;
 use App\Models\Category;
 use App\Models\Debt;
@@ -22,10 +23,12 @@ use Inertia\Response;
  */
 class PaymentsController extends Controller
 {
-    public function __invoke(Request $request, MoneyOverview $overview): Response
+    public function __invoke(Request $request, MoneyOverview $overview, RecurringGenerator $generator): Response
     {
         /** @var User $user */
         $user = $request->user();
+        // Si falta algún cobro o pago habitual, vuelve a aparecer pendiente.
+        $generator->forUser($user);
         $summary = $overview->forUser($user);
 
         $rules = RecurringRule::query()->ownedBy($user)

@@ -5,6 +5,7 @@ namespace App\Finance;
 use App\Enums\TransactionStatus;
 use App\Models\RecurringRule;
 use App\Models\Transaction;
+use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 
@@ -58,6 +59,27 @@ class RecurringGenerator
                 // Otro proceso la generó a la vez: no hay nada que hacer.
             }
         }
+
+        return $created;
+    }
+
+    /**
+     * Previsiones de todos los pagos y cobros habituales de una persona. Se
+     * llama al abrir las pantallas principales para no depender solo de la
+     * tarea programada: si falta la nómina de este mes (por ejemplo, porque
+     * se borró su cobro), vuelve a aparecer como pendiente.
+     */
+    public function forUser(User $user): int
+    {
+        $created = 0;
+
+        RecurringRule::query()->ownedBy($user)
+            ->whereNull('paused_at')
+            ->with(['user', 'account'])
+            ->get()
+            ->each(function (RecurringRule $rule) use (&$created) {
+                $created += $this->generate($rule);
+            });
 
         return $created;
     }

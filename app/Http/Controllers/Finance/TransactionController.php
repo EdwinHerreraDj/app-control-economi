@@ -190,8 +190,34 @@ class TransactionController extends Controller
     {
         Gate::authorize('update', $transaction);
 
-        $record->delete($transaction);
-        $this->toast('Borrado. Tus cuentas ya están al día.');
+        $income = $transaction->kind === TransactionKind::Income;
+
+        $this->toast(match ($record->delete($transaction)) {
+            'part' => $income
+                ? 'Quitado. Ese importe vuelve a lo que te falta por cobrar de '.$transaction->concept.'.'
+                : 'Quitado. Ese importe vuelve a lo que te falta por pagar de '.$transaction->concept.'.',
+            'reopened' => $income
+                ? 'Hecho: '.$transaction->concept.' vuelve a estar pendiente de cobrar.'
+                : 'Hecho: '.$transaction->concept.' vuelve a estar pendiente de pagar.',
+            'omitted' => 'Quitado de este mes. Si te has equivocado, puedes volver a ponerlo.',
+            default => 'Borrado. Tus cuentas ya están al día.',
+        });
+
+        return back();
+    }
+
+    /**
+     * «Volver a ponerlo»: un pago o cobro quitado de un mes vuelve a estar
+     * pendiente.
+     */
+    public function restore(Transaction $transaction, RecordTransaction $record): RedirectResponse
+    {
+        Gate::authorize('update', $transaction);
+
+        $record->restore($transaction);
+        $this->toast($transaction->kind === TransactionKind::Income
+            ? 'Hecho: vuelve a estar pendiente de cobrar.'
+            : 'Hecho: vuelve a estar pendiente de pagar.');
 
         return back();
     }

@@ -83,6 +83,11 @@ class RecurringRule extends Model
     /** Próxima fecha a partir de $today (incluida), o null si ya terminó. */
     public function nextOccurrence(CarbonImmutable $today): ?CarbonImmutable
     {
+        // Se compara por días: «hoy» viene en la zona horaria de la persona y
+        // las fechas de la regla, sin hora. Si no, el día siguiente al cobro
+        // (de madrugada en España) aún contaría como el día del cobro.
+        $today = CarbonImmutable::parse($today->toDateString());
+
         $next = $today->greaterThan($this->starts_on)
             ? $this->frequency->nextAfter($this->starts_on, $today->subDay())
             : $this->starts_on;

@@ -7,6 +7,7 @@ use App\Finance\FinancialInsights;
 use App\Finance\LiquidityForecast;
 use App\Finance\MoneyOverview;
 use App\Finance\Notices;
+use App\Finance\RecurringGenerator;
 use App\Mascots\MascotCompanion;
 use App\Models\Category;
 use App\Models\User;
@@ -27,9 +28,13 @@ class DashboardController extends Controller
         FinancialInsights $insights,
         LiquidityForecast $forecast,
         MascotCompanion $companion,
+        RecurringGenerator $generator,
     ): Response {
         /** @var User $user */
         $user = $request->user();
+        // Si falta algún cobro o pago habitual (la nómina de este mes), vuelve
+        // a aparecer como pendiente antes de calcular nada.
+        $generator->forUser($user);
 
         // La mascota sigue usando el mismo diagnóstico que antes.
         $projection = $forecast->forUser($user, (int) config('finance.forecast_days', 30));

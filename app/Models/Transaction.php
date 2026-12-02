@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * Movimiento de una cuenta. El importe es siempre positivo; el tipo indica
@@ -28,6 +29,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int|null $debt_id
  * @property int|null $debt_payment_id
  * @property int|null $recurring_rule_id
+ * @property int|null $part_of_id
  * @property CarbonImmutable|null $occurrence_on
  * @property TransactionKind $kind
  * @property TransactionStatus $status
@@ -44,11 +46,16 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property-read Account $account
  * @property-read Category|null $category
  * @property-read Transfer|null $transfer
+ * @property-read Transaction|null $partOf
+ * @property-read int|string|null $parts_sum Suma de las partes (con withSum).
  */
 class Transaction extends Model
 {
     /** @use HasFactory<TransactionFactory> */
     use BelongsToUser, HasFactory, HasUuids;
+
+    /** Motivo con el que se quita un pago o cobro habitual de un mes. */
+    public const OMITTED = 'Omitido';
 
     protected $guarded = ['id', 'user_id'];
 
@@ -113,6 +120,33 @@ class Transaction extends Model
     public function recurringRule(): BelongsTo
     {
         return $this->belongsTo(RecurringRule::class);
+    }
+
+    /**
+     * Cobro o pago previsto del que esta es una parte (un adelanto de la
+     * nómina, la mitad de un recibo).
+     *
+     * @return BelongsTo<Transaction, $this>
+     */
+    public function partOf(): BelongsTo
+    {
+        return $this->belongsTo(Transaction::class, 'part_of_id');
+    }
+
+    /**
+     * Partes ya cobradas o pagadas de este movimiento previsto.
+     *
+     * @return HasMany<Transaction, $this>
+     */
+    public function parts(): HasMany
+    {
+        return $this->hasMany(Transaction::class, 'part_of_id');
+    }
+
+    /** Quitado de un mes («Este no»): se puede volver a poner. */
+    public function isOmitted(): bool
+    {
+        return $this->voided_at !== null && $this->void_reason === self::OMITTED;
     }
 
     public function isVoided(): bool
