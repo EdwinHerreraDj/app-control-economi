@@ -103,6 +103,8 @@ type Props = {
             payday: string | null;
             income: string | null;
             in_progress: boolean;
+            /** Lo ya cobrado (por adelantado) de los ingresos del periodo. */
+            collected: string;
             payments: string;
             installments: string;
             total: string;
@@ -521,26 +523,38 @@ function NextMonthCard({
     // Veredicto: ¿el ingreso fijo alcanza para los pagos y cuotas? (céntimos
     // enteros, sin decimales flotantes).
     const decimals = format.preferences.currency_decimals ?? 2;
-    const hasIncome = next.payday !== null && Number(next.incomes) > 0;
+    // Con ingresos fijos apuntados siempre hay veredicto, aunque ya se hayan
+    // cobrado (por adelantado o enteros): entonces cuenta lo que tienes.
+    const hasRule = next.payday !== null;
     const freeMinor = toMinor(next.free, decimals);
+    const pendingMinor = toMinor(next.incomes, decimals);
+    const collectedMinor = toMinor(next.collected, decimals);
     const withCarry =
         carryOver !== null ? toMinor(carryOver, decimals) + freeMinor : null;
+    const ok =
+        pendingMinor > 0
+            ? freeMinor >= 0
+            : withCarry === null || withCarry >= 0;
     const money = (minor: number) =>
         format.money(fromMinor(Math.abs(minor), decimals) as `${number}`);
+    const collectedText =
+        collectedMinor > 0
+            ? `Ya has cobrado ${money(collectedMinor)} por adelantado: está en lo que tienes ahora. `
+            : '';
 
     return (
         <Card>
-            {hasIncome ? (
+            {hasRule ? (
                 <div
                     role="status"
                     className={cn(
                         'mb-4 flex items-start gap-3 rounded-2xl p-3.5 text-sm font-medium',
-                        freeMinor >= 0
+                        ok
                             ? 'bg-income-soft text-income'
                             : 'bg-warning-soft text-warning',
                     )}
                 >
-                    {freeMinor >= 0 ? (
+                    {ok ? (
                         <CircleCheck
                             className="mt-0.5 size-5 shrink-0"
                             aria-hidden="true"
@@ -552,14 +566,28 @@ function NextMonthCard({
                         />
                     )}
                     <p>
-                        {freeMinor >= 0
-                            ? `Tus ingresos de ${month} (${format.money(next.incomes)}) alcanzan para todos tus pagos y cuotas. Te sobrarían ${money(freeMinor)}.`
-                            : `Tus ingresos de ${month} (${format.money(next.incomes)}) no alcanzan para tus pagos y cuotas (${format.money(next.total)}): te faltarían ${money(freeMinor)}.`}
-                        {freeMinor < 0 &&
-                            withCarry !== null &&
-                            (withCarry >= 0
-                                ? ` Con lo que te quede antes de cobrar sí llegarías, y te sobrarían ${money(withCarry)}.`
-                                : ` Ni contando lo que te quede antes de cobrar llegarías: faltarían ${money(withCarry)}.`)}
+                        {collectedText}
+                        {pendingMinor > 0 ? (
+                            <>
+                                {freeMinor >= 0
+                                    ? `${collectedMinor > 0 ? 'Lo que te falta por cobrar' : `Tus ingresos de ${month}`} (${format.money(next.incomes)}) alcanza para todos tus pagos y cuotas. Te sobrarían ${money(freeMinor)}.`
+                                    : `${collectedMinor > 0 ? 'Lo que te falta por cobrar' : `Tus ingresos de ${month}`} (${format.money(next.incomes)}) no alcanza para tus pagos y cuotas (${format.money(next.total)}): te faltarían ${money(freeMinor)}.`}
+                                {freeMinor < 0 &&
+                                    withCarry !== null &&
+                                    (withCarry >= 0
+                                        ? ` Con lo que te quede antes de cobrar sí llegarías, y te sobrarían ${money(withCarry)}.`
+                                        : ` Ni contando lo que te quede antes de cobrar llegarías: faltarían ${money(withCarry)}.`)}
+                            </>
+                        ) : (
+                            <>
+                                {`No te queda nada por cobrar de tus ingresos de ${month}. `}
+                                {withCarry !== null
+                                    ? withCarry >= 0
+                                        ? `Con lo que te quede de aquí a entonces pagas todo (${format.money(next.total)}) y te sobrarían ${money(withCarry)}.`
+                                        : `Con lo que te quede de aquí a entonces te faltarían ${money(withCarry)} para estos pagos (${format.money(next.total)}).`
+                                    : `Estos pagos (${format.money(next.total)}) saldrán de lo que tienes.`}
+                            </>
+                        )}
                     </p>
                 </div>
             ) : (
@@ -605,10 +633,22 @@ function NextMonthCard({
                         {format.money(next.installments)}
                     </dd>
                 </div>
+                {collectedMinor > 0 && (
+                    <div className="flex justify-between gap-3">
+                        <dt>Ya cobrado por adelantado</dt>
+                        <dd className="font-medium text-muted-foreground tabular-nums">
+                            {format.money(next.collected)}
+                        </dd>
+                    </div>
+                )}
                 {Number(next.incomes) > 0 && (
                     <>
                         <div className="flex justify-between gap-3">
-                            <dt>Esperas cobrar</dt>
+                            <dt>
+                                {collectedMinor > 0
+                                    ? 'Te falta por cobrar'
+                                    : 'Esperas cobrar'}
+                            </dt>
                             <dd className="font-medium text-income tabular-nums">
                                 + {format.money(next.incomes)}
                             </dd>

@@ -16,6 +16,7 @@ import {
     closeQuick,
     matchPending,
     openQuick,
+    plain,
     quickPresetCategory,
     suggestCategory,
     useQuickView,
@@ -242,7 +243,7 @@ function QuickEntry({
     const categoryId =
         chosenCategory ?? suggested ?? data.fallback[kind] ?? categories[0]?.id;
     const category = categories.find((c) => c.id === categoryId);
-    const match = useMemo(
+    const autoMatch = useMemo(
         () =>
             matchPending(
                 data,
@@ -254,6 +255,20 @@ function QuickEntry({
             ),
         [data, kind, concept, categoryId, numeric, chosenCategory, suggested],
     );
+    // Si hay más de uno parecido pendiente (lo que queda de la nómina de
+    // diciembre y la de enero), se puede elegir de cuál es.
+    const [targetId, setTargetId] = useState<number | null>(null);
+    const siblings = autoMatch
+        ? data.pending.filter(
+              (item) =>
+                  item.kind === kind &&
+                  (item.id === autoMatch.id ||
+                      (item.category_id !== null &&
+                          item.category_id === autoMatch.category_id) ||
+                      plain(item.concept) === plain(autoMatch.concept)),
+          )
+        : [];
+    const match = siblings.find((item) => item.id === targetId) ?? autoMatch;
 
     if (accountsForKind.length === 0 || categoryId === undefined) {
         return (
@@ -306,11 +321,20 @@ function QuickEntry({
     // gasto, que el recibo ha costado menos (la luz cambia cada mes).
     const picked =
         matchChoice && matchChoice.id === match?.id ? matchChoice.value : null;
-    const choice =
-        picked === 'part' && !less
-            ? 'whole'
-            : (picked ?? (less && !isExpense ? 'part' : 'whole'));
+    const choice = picked ?? (less && !isExpense ? 'part' : 'whole');
     const partial = match !== null && choice === 'part';
+    // Una parte tiene que ser menos que lo previsto: si no, se explica qué
+    // falta en lugar de guardar algo que no es.
+    const partProblem =
+        partial && !less
+            ? gotCents === null
+                ? isExpense
+                    ? 'Escribe arriba cuánto has pagado.'
+                    : 'Escribe arriba cuánto te ha llegado.'
+                : isExpense
+                  ? `Una parte tiene que ser menos de lo previsto (${format.money(match.amount)}). Si lo has pagado todo, elige «Sí, es ese pago».`
+                  : `Un adelanto tiene que ser menos de lo que esperabas (${format.money(match.amount)}). Si te ha llegado todo, elige «Sí, he cobrado todo».`
+            : null;
     const difference =
         gotCents !== null
             ? fromMinor(Math.abs(expectedCents - gotCents), decimals)
@@ -343,7 +367,9 @@ function QuickEntry({
                 // Lo pendiente (la nómina, el alquiler) se completa o se
                 // descuenta: no se apunta otro movimiento salvo que se diga
                 // que es otro distinto.
-                if (match && choice !== 'other') {
+                if (partProblem) {
+                    setErrors({ amount: partProblem });
+                } else if (match && choice !== 'other') {
                     confirmMatch();
                 } else {
                     save();
@@ -436,6 +462,24 @@ function QuickEntry({
                         {isExpense ? 'Tenías previsto pagar' : 'Esperabas'}{' '}
                         {format.money(match.amount)}.
                     </legend>
+                    {siblings.length > 1 && (
+                        <div className="mb-1">
+                            <Chips
+                                label="Si es de otro, elígelo:"
+                                value={match.id}
+                                options={siblings.map(
+                                    (item) =>
+                                        [
+                                            item.id,
+                                            `${item.concept} del ${format.day(item.date)} (${format.money(item.amount)})`,
+                                        ] as const,
+                                )}
+                                onChange={(value) =>
+                                    value !== null && setTargetId(value)
+                                }
+                            />
+                        </div>
+                    )}
                     {(
                         [
                             {
@@ -459,17 +503,20 @@ function QuickEntry({
                                             ? 'Se marca como pagado y se descuenta de tu dinero.'
                                             : 'Se marca como cobrado y se suma a tu dinero.',
                             },
-                            ...(less && difference !== null
-                                ? [
-                                      {
-                                          value: 'part' as const,
-                                          label: isExpense
-                                              ? 'Es solo una parte'
-                                              : 'Es un adelanto o una parte',
-                                          hint: `Te quedarán ${format.money(difference)} por ${isExpense ? 'pagar' : 'cobrar'}.`,
-                                      },
-                                  ]
-                                : []),
+                            // Siempre a la vista: es lo que se busca al
+                            // apuntar un adelanto de la nómina.
+                            {
+                                value: 'part' as const,
+                                label: isExpense
+                                    ? 'Es solo una parte'
+                                    : 'Es un adelanto o una parte',
+                                hint:
+                                    less && difference !== null
+                                        ? `Te quedarán ${format.money(difference)} por ${isExpense ? 'pagar' : 'cobrar'}.`
+                                        : isExpense
+                                          ? 'Escribe arriba cuánto has pagado: lo que falte seguirá pendiente.'
+                                          : `Escribe arriba cuánto te ha llegado: lo que falte seguirá pendiente de cobrar en tu ${match.concept}.`,
+                            },
                             {
                                 value: 'other' as const,
                                 label: isExpense

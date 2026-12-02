@@ -102,6 +102,29 @@ test('home separates what is left from last month and what this month has to pay
         ->and(array_column($balance['current']['items'], 'concept'))->toBe(['Alquiler', 'Luz']);
 });
 
+test('the next salary card knows what was already collected in advance', function () {
+    // Hoy, 2 de diciembre, la próxima nómina es la del 1 de enero.
+    $january = Transaction::query()->where('concept', 'Nómina')->whereDate('occurrence_on', '2027-01-01')->sole();
+    $this->post(route('transactions.confirm', $january), ['amount' => '300', 'partial' => true])->assertSessionHasNoErrors();
+
+    $next = app(MoneyOverview::class)->forUser($this->user)['next_cycle'];
+    expect($next)->toMatchArray([
+        'payday' => '2027-01-01',
+        'incomes' => '1000.00',
+        'collected' => '300.00',
+    ]);
+
+    // Cobrada entera antes de tiempo: no queda nada por cobrar, pero sigue
+    // habiendo ingresos fijos (la tarjeta no pide apuntarlos).
+    $this->post(route('transactions.confirm', $january), ['amount' => '1000'])->assertSessionHasNoErrors();
+    $next = app(MoneyOverview::class)->forUser($this->user)['next_cycle'];
+    expect($next)->toMatchArray([
+        'payday' => '2027-01-01',
+        'incomes' => '0.00',
+        'collected' => '1300.00',
+    ]);
+});
+
 test('deleting the advance gives its amount back to the salary', function () {
     $this->delete(route('transactions.destroy', advance()))->assertSessionHasNoErrors();
 

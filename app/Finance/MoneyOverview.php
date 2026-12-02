@@ -506,6 +506,16 @@ class MoneyOverview
                 'payday' => $cycle['payday']?->toDateString(),
                 'income' => $cycle['income'],
                 'in_progress' => $inProgress,
+                // Lo ya cobrado de los ingresos de ese periodo (un adelanto de
+                // la nómina de enero cobrado en diciembre): ya está en el
+                // dinero de hoy, no en lo que falta por cobrar.
+                'collected' => $money((int) Transaction::query()->ownedBy($user)
+                    ->where('kind', TransactionKind::Income->value)
+                    ->where('status', TransactionStatus::Confirmed->value)
+                    ->whereNull('voided_at')
+                    ->whereRaw('COALESCE(occurrence_on, occurred_on) >= ?', [$cycle['start']->toDateString()])
+                    ->whereRaw('COALESCE(occurrence_on, occurred_on) < ?', [$cycle['end']->addDay()->toDateString()])
+                    ->sum('amount')),
             ],
         ];
     }
