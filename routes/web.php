@@ -19,6 +19,7 @@ use App\Http\Controllers\Finance\StatisticsController;
 use App\Http\Controllers\Finance\TransactionController;
 use App\Http\Controllers\Finance\TransferController;
 use App\Http\Controllers\ManifestController;
+use App\Http\Controllers\MoneyHistoryController;
 use App\Http\Controllers\MonthController;
 use App\Http\Controllers\OnboardingController;
 use App\Http\Controllers\PaymentsController;
@@ -74,6 +75,7 @@ Route::middleware(['auth', 'verified', 'onboarded'])->group(function () {
     Route::get('incomes', [CategoryFlowController::class, 'incomes'])->name('incomes.index');
     Route::get('payments', PaymentsController::class)->name('payments.index');
     Route::get('months', MonthController::class)->name('months.index');
+    Route::get('money', MoneyHistoryController::class)->name('money.history');
     Route::get('quick-add', QuickAddController::class)->name('quick-add.data');
     Route::get('setup', [SetupController::class, 'show'])->name('setup.show');
     Route::post('setup/money', [SetupController::class, 'money'])->name('setup.money');

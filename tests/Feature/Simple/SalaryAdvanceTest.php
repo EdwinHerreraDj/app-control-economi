@@ -45,14 +45,21 @@ test('the salary shows what is still to come and the advance is part of it', fun
     expect(advance()->part_of_id)->toBe($this->salary->id)
         ->and($this->salary->refresh()->amount)->toBe(69257);
 
+    // Diciembre: aún no ha entrado nada; la nómina dice lo adelantado y
+    // cuándo, y lo que falta.
     $this->get(route('incomes.index'))->assertInertia(fn (Assert $page) => $page
-        ->where('total', '607.43')
+        ->where('total', '0.00')
         ->where('pending', '692.57')
         ->where('groups.0.name', 'Nómina')
-        ->where('groups.0.movements', fn ($movements) => collect($movements)->contains(fn ($m) => $m['status'] === 'planned'
-                && $m['amount'] === '692.57' && $m['parts_paid'] === '607.43')
-            && collect($movements)->contains(fn ($m) => $m['status'] === 'confirmed'
-                && $m['amount'] === '607.43' && $m['part_of'] === ['concept' => 'Nómina', 'date' => '2026-12-01'])));
+        ->where('groups.0.movements.0.status', 'planned')
+        ->where('groups.0.movements.0.amount', '692.57')
+        ->where('groups.0.movements.0.parts_paid', '607.43')
+        ->where('groups.0.movements.0.parts', [['amount' => '607.43', 'date' => '2026-11-20']]));
+
+    // Noviembre: el adelanto entró ese mes, como en el banco.
+    $this->get(route('incomes.index', ['month' => '2026-11']))->assertInertia(fn (Assert $page) => $page
+        ->where('total', '607.43')
+        ->where('groups.0.movements.0.part_of', ['concept' => 'Nómina', 'date' => '2026-12-01']));
 });
 
 test('home says whether what you have plus what is still to come covers the month', function () {
@@ -135,9 +142,11 @@ test('changing the advance amount changes what is still to come', function () {
 test('the rest of the salary closes it and nothing is counted twice', function () {
     $this->post(route('transactions.confirm', $this->salary), ['amount' => '692.57'])->assertSessionHasNoErrors();
 
+    // En diciembre entra el resto; la nómina recuerda lo adelantado.
     $this->get(route('incomes.index'))->assertInertia(fn (Assert $page) => $page
-        ->where('total', '1300.00')
-        ->where('pending', '0.00'));
+        ->where('total', '692.57')
+        ->where('pending', '0.00')
+        ->where('groups.0.movements.0.parts', [['amount' => '607.43', 'date' => '2026-11-20']]));
     expect(app(MoneyOverview::class)->forUser($this->user)['available'])->toBe('1800.00');
 });
 

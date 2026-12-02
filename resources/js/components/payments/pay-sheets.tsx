@@ -280,6 +280,12 @@ function ConfirmPendingForm({
                     onChange={(event) => setDate(event.target.value)}
                 />
                 <InputError message={errors.occurred_on} />
+                {isIncome && canBePart && isPart && date === today && (
+                    <p className="rounded-lg bg-warning-soft p-2.5 text-sm text-warning">
+                        ¿Te llegó hoy? Si el adelanto llegó otro día, cambia la
+                        fecha: así cuenta en el mes en que lo cobraste.
+                    </p>
+                )}
             </div>
 
             <AccountPicker

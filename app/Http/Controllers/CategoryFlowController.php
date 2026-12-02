@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Inertia\Inertia;
@@ -70,7 +71,7 @@ class CategoryFlowController extends Controller
         $earlier = $isCurrent ? $this->earlier($user, $kind, $from, $until) : [];
 
         $movements = $this->movements($user, $kind)
-            ->where(fn (Builder $q) => $this->belongsBetween($q, $from, $until))
+            ->where(fn (Builder $q) => $this->inMonth($q, $kind, $from, $until))
             ->orderByDesc('occurred_on')
             ->orderByDesc('id')
             ->get();
@@ -82,7 +83,7 @@ class CategoryFlowController extends Controller
             ->where('status', TransactionStatus::Planned->value)
             ->whereNotNull('voided_at')
             ->where('void_reason', Transaction::OMITTED)
-            ->where(fn (Builder $q) => $this->belongsBetween($q, $from, $until))
+            ->where(fn (Builder $q) => $this->inMonth($q, $kind, $from, $until))
             ->with(['account:id,name', 'category:id,name,icon,color'])
             ->orderBy('occurred_on')
             ->get();
@@ -174,13 +175,17 @@ class CategoryFlowController extends Controller
             ->with('category:id,name,icon,color')
             ->get();
 
-        $paidNow = $this->movements($user, $kind)
-            ->where('status', TransactionStatus::Confirmed->value)
-            ->where('occurred_on', '>=', $from->toDateString())
-            ->where('occurred_on', '<', $until->toDateString())
-            ->where(fn (Builder $q) => $this->belongsBetween($q, $since, $from))
-            ->with('category:id,name,icon,color')
-            ->get();
+        // Los ingresos cuentan el día en que llegan: lo cobrado este mes ya
+        // está en el mes, aunque fuera de uno anterior.
+        $paidNow = $kind === TransactionKind::Income
+            ? new EloquentCollection
+            : $this->movements($user, $kind)
+                ->where('status', TransactionStatus::Confirmed->value)
+                ->where('occurred_on', '>=', $from->toDateString())
+                ->where('occurred_on', '<', $until->toDateString())
+                ->where(fn (Builder $q) => $this->belongsBetween($q, $since, $from))
+                ->with('category:id,name,icon,color')
+                ->get();
 
         $belongs = fn (Transaction $t) => ($t->occurrence_on ?? $t->occurred_on)->format('Y-m');
         $byDate = fn (Collection $items) => $items
@@ -219,8 +224,38 @@ class CategoryFlowController extends Controller
             ->whereNull('voided_at')
             // Para decir «Adelanto de tu Nómina del 1 dic» y, en lo
             // pendiente, cuánto se ha cobrado ya de ello.
-            ->with(['account:id,name', 'partOf:id,concept,occurrence_on,occurred_on'])
+            ->with([
+                'account:id,name',
+                'partOf:id,concept,occurrence_on,occurred_on',
+                // Los adelantos de una nómina, con su fecha: así la nómina se
+                // ve entera en un solo sitio.
+                'parts' => fn ($q) => $q->whereNull('voided_at')
+                    ->select(['id', 'part_of_id', 'amount', 'currency', 'occurred_on'])
+                    ->orderBy('occurred_on'),
+            ])
             ->withSum(['parts as parts_sum' => fn (Builder $q) => $q->whereNull('voided_at')], 'amount');
+    }
+
+    /**
+     * Movimientos de un mes. Los gastos, en el mes al que pertenecen (el
+     * alquiler de noviembre pagado el 2 de diciembre es de noviembre); los
+     * ingresos, en el mes en que llegó el dinero, como en Inicio y «Mis
+     * meses»: un adelanto de la nómina de diciembre cobrado en noviembre
+     * entró en noviembre. Lo pendiente tiene su fecha prevista en los dos
+     * casos.
+     *
+     * @param  Builder<Transaction>  $query
+     */
+    private function inMonth(Builder $query, TransactionKind $kind, CarbonImmutable $from, CarbonImmutable $until): void
+    {
+        if ($kind === TransactionKind::Income) {
+            $query->where('occurred_on', '>=', $from->toDateString())
+                ->where('occurred_on', '<', $until->toDateString());
+
+            return;
+        }
+
+        $this->belongsBetween($query, $from, $until);
     }
 
     /**
@@ -282,6 +317,13 @@ class CategoryFlowController extends Controller
             'parts_paid' => (int) ($t->parts_sum ?? 0) > 0
                 ? Money::toDecimal((int) $t->parts_sum, $t->currency)
                 : null,
+            // Cada adelanto con su fecha («607,43 € el 20 nov»).
+            'parts' => $t->relationLoaded('parts')
+                ? $t->parts->map(fn (Transaction $p) => [
+                    'amount' => Money::toDecimal($p->amount, $p->currency),
+                    'date' => $p->occurred_on->toDateString(),
+                ])->values()->all()
+                : [],
             // Pago o cobro habitual: al borrarlo no desaparece, vuelve a
             // estar pendiente (o se quita de ese mes y se puede recuperar).
             'omitted' => $t->isOmitted(),

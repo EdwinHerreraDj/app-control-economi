@@ -2,14 +2,14 @@ import { Head, Link } from '@inertiajs/react';
 import {
     AlertCircle,
     ArrowRight,
-    CalendarClock,
     CircleCheck,
     HandCoins,
     Info,
+    ListOrdered,
     PiggyBank,
     Sparkles,
 } from 'lucide-react';
-import { Fragment, useState } from 'react';
+import { useState } from 'react';
 import { CategoryIcon } from '@/components/finance/category-badge';
 import { MascotCompanion } from '@/components/mascot/mascot-companion';
 import { PendingSyncNotice } from '@/components/offline/pending-sync-notice';
@@ -28,6 +28,7 @@ import { useFormat } from '@/hooks/use-format';
 import { cn } from '@/lib/utils';
 import { fromMinor, toMinor } from '@/offline/money';
 import { dashboard } from '@/routes';
+import { history as moneyHistory } from '@/routes/money';
 import { index as monthsIndex } from '@/routes/months';
 import { index as paymentsIndex } from '@/routes/payments';
 import { show as setupShow } from '@/routes/setup';
@@ -730,43 +731,17 @@ export default function Dashboard({
     interestCategoryId,
 }: Props) {
     const format = useFormat();
+    const locale = format.preferences.number_locale;
     const [paying, setPaying] = useState<PendingItem | null>(null);
     const [collecting, setCollecting] = useState<PendingItem | null>(null);
     const [installment, setInstallment] = useState<InstallmentItem | null>(
         null,
     );
 
-    const { upcoming, month, debts, month_outlook: outlook } = overview;
-    // Parte ya gastada frente a lo que queda por pagar (para la barra).
-    const outlookTotal = Number(outlook.total);
-    const outlookDone = Number(outlook.spent) + Number(outlook.debt_paid);
-    const donePercent =
-        outlookTotal > 0 ? Math.round((outlookDone * 100) / outlookTotal) : 0;
+    const { month, debts } = overview;
     const spendable = overview.accounts.filter((a) => !a.savings);
-    const toPay = [
-        ...upcoming.payments.map((item) => ({
-            ...item,
-            type: 'payment' as const,
-        })),
-        ...upcoming.installments.map((item) => ({
-            ...item,
-            type: 'installment' as const,
-        })),
-    ].sort((a, b) => a.date.localeCompare(b.date));
     const negative = Number(overview.available) < 0;
-    const monthLabel = monthName(month.month, format.preferences.number_locale);
-
-    const when = (date: string, overdue: boolean) => {
-        if (overdue) {
-            return `Pendiente desde el ${format.day(date)}`;
-        }
-
-        if (date === today) {
-            return 'Hoy';
-        }
-
-        return format.day(date);
-    };
+    const monthLabel = monthName(month.month, locale);
 
     return (
         <>
@@ -809,7 +784,7 @@ export default function Dashboard({
                     </Card>
                 )}
 
-                {/* 1. ¿Cuánto dinero tengo ahora? */}
+                {/* 1. ¿Cuánto dinero tengo ahora? ¿De dónde sale? */}
                 <section className="rounded-3xl bg-linear-to-br from-hero-from to-hero-to p-6 text-white shadow-lg shadow-primary/20">
                     <h2 className="text-sm font-medium text-white/80">
                         Tienes para gastar
@@ -834,29 +809,44 @@ export default function Dashboard({
                         </p>
                     )}
 
-                    <button
-                        type="button"
-                        onClick={() => openQuick('savings')}
-                        className="mt-5 flex w-full items-center gap-3 rounded-2xl bg-white/15 p-3 text-left backdrop-blur hover:bg-white/25 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none"
-                    >
-                        <PiggyBank
-                            className="size-5 shrink-0"
-                            aria-hidden="true"
-                        />
-                        <span className="flex-1 text-sm">
-                            {overview.has_savings_account ? (
-                                <>
-                                    Ahorrado aparte:{' '}
-                                    <span className="font-semibold tabular-nums">
-                                        {format.money(overview.saved)}
-                                    </span>
-                                </>
-                            ) : (
-                                '¿Guardas dinero aparte? Crea tu hucha'
-                            )}
-                        </span>
-                        <ArrowRight className="size-4" aria-hidden="true" />
-                    </button>
+                    <div className="mt-5 grid gap-2">
+                        <Link
+                            href={moneyHistory()}
+                            className="flex w-full items-center gap-3 rounded-2xl bg-white/15 p-3 text-left text-sm backdrop-blur hover:bg-white/25 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none"
+                        >
+                            <ListOrdered
+                                className="size-5 shrink-0"
+                                aria-hidden="true"
+                            />
+                            <span className="flex-1">
+                                ¿De dónde sale este dinero?
+                            </span>
+                            <ArrowRight className="size-4" aria-hidden="true" />
+                        </Link>
+                        <button
+                            type="button"
+                            onClick={() => openQuick('savings')}
+                            className="flex w-full items-center gap-3 rounded-2xl bg-white/15 p-3 text-left backdrop-blur hover:bg-white/25 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none"
+                        >
+                            <PiggyBank
+                                className="size-5 shrink-0"
+                                aria-hidden="true"
+                            />
+                            <span className="flex-1 text-sm">
+                                {overview.has_savings_account ? (
+                                    <>
+                                        Ahorrado aparte:{' '}
+                                        <span className="font-semibold tabular-nums">
+                                            {format.money(overview.saved)}
+                                        </span>
+                                    </>
+                                ) : (
+                                    '¿Guardas dinero aparte? Crea tu hucha'
+                                )}
+                            </span>
+                            <ArrowRight className="size-4" aria-hidden="true" />
+                        </button>
+                    </div>
                 </section>
                 <QuickButtons />
 
@@ -889,11 +879,23 @@ export default function Dashboard({
                     </ul>
                 )}
 
-                {/* 2 y 3. Este mes. */}
+                {/* 2. ¿Me alcanza este mes? Lo que tengo, lo que me falta por
+                    cobrar y lo que me queda por pagar (lo atrasado aparte),
+                    con sus botones para marcarlo. */}
+                <MonthBalanceCard
+                    balance={overview.month_balance}
+                    locale={locale}
+                    onPay={setPaying}
+                    onCollect={setCollecting}
+                    onInstallment={setInstallment}
+                />
+
+                {/* 3. Lo que llevo este mes: lo que ha entrado y salido de
+                    verdad (día a día, en «Mis meses»). */}
                 <Card>
                     <div className="flex items-baseline justify-between gap-2">
                         <h2 className="font-semibold first-letter:uppercase">
-                            {monthLabel}
+                            {monthLabel}, hasta hoy
                         </h2>
                         <Link
                             href={monthsIndex()}
@@ -928,96 +930,8 @@ export default function Dashboard({
                     )}
                 </Card>
 
-                {/* Resumen de los gastos previstos hasta final de mes. */}
-                <Card>
-                    <h2 className="text-sm font-medium text-muted-foreground first-letter:uppercase">
-                        Gastos previstos de {monthLabel}
-                    </h2>
-                    <p className="mt-1 text-3xl font-semibold tracking-tight text-expense tabular-nums">
-                        {format.money(outlook.total)}
-                    </p>
-                    <div
-                        className="mt-3 flex h-3 overflow-hidden rounded-full bg-expense-soft"
-                        role="img"
-                        aria-label={`Llevas el ${donePercent} % gastado; el resto está pendiente de pagar.`}
-                    >
-                        <div
-                            className="h-full rounded-full bg-expense"
-                            style={{ width: `${donePercent}%` }}
-                        />
-                    </div>
-                    <dl className="mt-3 grid gap-1.5 text-sm">
-                        <div className="flex justify-between gap-3">
-                            <dt className="flex items-center gap-2">
-                                <span
-                                    className="size-2.5 rounded-full bg-expense"
-                                    aria-hidden="true"
-                                />
-                                Ya has gastado
-                            </dt>
-                            <dd className="font-medium tabular-nums">
-                                {format.money(outlook.spent)}
-                            </dd>
-                        </div>
-                        {Number(outlook.debt_paid) > 0 && (
-                            <div className="flex justify-between gap-3">
-                                <dt className="flex items-center gap-2">
-                                    <span
-                                        className="size-2.5 rounded-full bg-expense"
-                                        aria-hidden="true"
-                                    />
-                                    Cuotas ya pagadas
-                                </dt>
-                                <dd className="font-medium tabular-nums">
-                                    {format.money(outlook.debt_paid)}
-                                </dd>
-                            </div>
-                        )}
-                        <div className="flex justify-between gap-3">
-                            <dt className="flex items-center gap-2">
-                                <span
-                                    className="size-2.5 rounded-full bg-expense-soft ring-1 ring-expense/40"
-                                    aria-hidden="true"
-                                />
-                                Pagos fijos que te quedan
-                            </dt>
-                            <dd className="font-medium tabular-nums">
-                                {format.money(outlook.pending_payments)}
-                            </dd>
-                        </div>
-                        {Number(outlook.pending_installments) > 0 && (
-                            <div className="flex justify-between gap-3">
-                                <dt className="flex items-center gap-2">
-                                    <span
-                                        className="size-2.5 rounded-full bg-expense-soft ring-1 ring-expense/40"
-                                        aria-hidden="true"
-                                    />
-                                    Cuotas que te quedan
-                                </dt>
-                                <dd className="font-medium tabular-nums">
-                                    {format.money(outlook.pending_installments)}
-                                </dd>
-                            </div>
-                        )}
-                    </dl>
-                    <p className="mt-3 text-xs text-muted-foreground">
-                        Es una previsión: lo pendiente aún no ha salido de tu
-                        dinero. Lo que gastes a partir de hoy se irá sumando.
-                    </p>
-                </Card>
-
-                {/* ¿Te alcanza este mes? Lo atrasado y lo de este mes, aparte. */}
-                <MonthBalanceCard
-                    balance={overview.month_balance}
-                    locale={format.preferences.number_locale}
-                    onPay={setPaying}
-                    onCollect={setCollecting}
-                    onInstallment={setInstallment}
-                />
-
-                {/* Previsión según el día de cobro. Si el cobro es a mitad de
-                    mes, lo que hay que cubrir hasta entonces; la tarjeta de
-                    este mes ya cubre el caso de cobrar a primeros. */}
+                {/* Si el cobro llega a mitad de mes: lo que hay que cubrir
+                    hasta entonces con el dinero de hoy. */}
                 {overview.until_payday &&
                     overview.until_payday.until <
                         overview.month_balance.until && (
@@ -1025,150 +939,19 @@ export default function Dashboard({
                             until={overview.until_payday}
                             income={overview.next_cycle.income}
                             payday={overview.next_cycle.payday}
-                            locale={format.preferences.number_locale}
+                            locale={locale}
                         />
                     )}
-                {/* Lo que tendrán que cubrir tus próximos ingresos. Mientras el
-                    periodo de este cobro está en curso, ya lo cuenta la
-                    tarjeta de este mes con el dinero que tienes. */}
+
+                {/* 4. Lo que tendrá que cubrir tu próxima nómina. Mientras su
+                    periodo está en curso, ya lo cuenta «¿Te alcanza?». */}
                 {!overview.next_cycle.in_progress && (
                     <NextMonthCard
                         next={overview.next_cycle}
-                        locale={format.preferences.number_locale}
+                        locale={locale}
                         carryOver={overview.until_payday?.left ?? null}
                     />
                 )}
-
-                {/* 4. ¿Qué tengo que pagar próximamente? */}
-                <Card>
-                    <div className="flex items-baseline justify-between gap-2">
-                        <h2 className="font-semibold">Te toca pagar pronto</h2>
-                        <Link
-                            href={paymentsIndex()}
-                            className="text-sm text-primary underline-offset-4 hover:underline"
-                        >
-                            Mis pagos
-                        </Link>
-                    </div>
-                    {toPay.length === 0 ? (
-                        <p className="mt-3 text-sm text-muted-foreground">
-                            No tienes pagos en los próximos 30 días.{' '}
-                            <Link
-                                href={paymentsIndex()}
-                                className="text-primary underline-offset-4 hover:underline"
-                            >
-                                Apunta lo que pagas cada mes
-                            </Link>{' '}
-                            y te avisaremos.
-                        </p>
-                    ) : (
-                        <ul className="mt-2 divide-y">
-                            {toPay.slice(0, 5).map((item, index, list) => (
-                                <Fragment key={`${item.type}-${item.id}`}>
-                                    {/* Cada mes, con su nombre: lo atrasado del
-                                        anterior no se mezcla con lo de este. */}
-                                    {item.date.slice(0, 7) !==
-                                        list[index - 1]?.date.slice(0, 7) && (
-                                        <li className="pt-3 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                                            {item.date.slice(0, 7) < month.month
-                                                ? `Pendiente de ${monthName(item.date.slice(0, 7), format.preferences.number_locale)}`
-                                                : `De ${monthName(item.date.slice(0, 7), format.preferences.number_locale)}`}
-                                        </li>
-                                    )}
-                                    <li className="flex items-center gap-3 py-3">
-                                        <CalendarClock
-                                            className={cn(
-                                                'size-5 shrink-0',
-                                                item.overdue
-                                                    ? 'text-destructive'
-                                                    : 'text-muted-foreground',
-                                            )}
-                                            aria-hidden="true"
-                                        />
-                                        <div className="min-w-0 flex-1">
-                                            <p className="truncate font-medium">
-                                                {item.concept}
-                                            </p>
-                                            <p
-                                                className={cn(
-                                                    'text-xs first-letter:uppercase',
-                                                    item.overdue
-                                                        ? 'text-destructive'
-                                                        : 'text-muted-foreground',
-                                                )}
-                                            >
-                                                {when(item.date, item.overdue)}
-                                            </p>
-                                        </div>
-                                        <div className="flex flex-col items-end gap-1">
-                                            <span className="font-semibold tabular-nums">
-                                                {format.money(item.amount)}
-                                            </span>
-                                            <Button
-                                                size="sm"
-                                                variant="outline"
-                                                className="h-8"
-                                                onClick={() =>
-                                                    item.type === 'payment'
-                                                        ? setPaying(item)
-                                                        : setInstallment(item)
-                                                }
-                                            >
-                                                {item.type === 'payment'
-                                                    ? 'Ya lo pagué'
-                                                    : 'Pagué la cuota'}
-                                            </Button>
-                                        </div>
-                                    </li>
-                                </Fragment>
-                            ))}
-                        </ul>
-                    )}
-
-                    {upcoming.incomes.length > 0 && (
-                        <>
-                            <h3 className="mt-4 text-sm font-medium text-muted-foreground">
-                                Esperas cobrar
-                            </h3>
-                            <ul className="divide-y">
-                                {upcoming.incomes.slice(0, 3).map((item) => (
-                                    <li
-                                        key={item.id}
-                                        className="flex items-center gap-3 py-3"
-                                    >
-                                        <HandCoins
-                                            className="size-5 shrink-0 text-primary"
-                                            aria-hidden="true"
-                                        />
-                                        <div className="min-w-0 flex-1">
-                                            <p className="truncate font-medium">
-                                                {item.concept}
-                                            </p>
-                                            <p className="text-xs text-muted-foreground first-letter:uppercase">
-                                                {when(item.date, item.overdue)}
-                                            </p>
-                                        </div>
-                                        <div className="flex flex-col items-end gap-1">
-                                            <span className="font-semibold text-income tabular-nums">
-                                                + {format.money(item.amount)}
-                                            </span>
-                                            <Button
-                                                size="sm"
-                                                variant="outline"
-                                                className="h-8"
-                                                onClick={() =>
-                                                    setCollecting(item)
-                                                }
-                                            >
-                                                Ya lo cobré
-                                            </Button>
-                                        </div>
-                                    </li>
-                                ))}
-                            </ul>
-                        </>
-                    )}
-                </Card>
 
                 {/* 5. ¿Cuánto debo todavía? */}
                 {debts.count > 0 && (

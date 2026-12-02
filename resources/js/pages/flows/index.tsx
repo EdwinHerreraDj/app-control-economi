@@ -46,6 +46,8 @@ type FlowMovement = Movement & {
     part_of: { concept: string; date: string } | null;
     /** En lo pendiente: lo que ya se ha cobrado o pagado de ello. */
     parts_paid: string | null;
+    /** Cada adelanto o parte ya cobrada o pagada, con su fecha. */
+    parts: { amount: string; date: string }[];
     /** Quitado de este mes: se puede volver a poner. */
     omitted: boolean;
 };
@@ -116,6 +118,19 @@ function shortDay(date: string, locale: string): string {
     }).format(new Date(Date.UTC(y, m - 1, d)));
 }
 
+/** «607,43 € el 20 nov» (y los demás adelantos, si hay varios). */
+function partsText(
+    parts: { amount: string; date: string }[],
+    money: (amount: string) => string,
+    locale: string,
+): string {
+    return parts
+        .map(
+            (part) => `${money(part.amount)} el ${shortDay(part.date, locale)}`,
+        )
+        .join(' y ');
+}
+
 /** Textos que cambian entre gastos e ingresos. */
 function wordsFor(isExpense: boolean) {
     return isExpense
@@ -128,6 +143,7 @@ function wordsFor(isExpense: boolean) {
               already: 'Ya has pagado',
               left: 'faltan',
               partOf: 'Parte de tu',
+              before: 'Además, pagaste antes',
           }
         : {
               toDo: 'Te queda por cobrar',
@@ -138,6 +154,7 @@ function wordsFor(isExpense: boolean) {
               already: 'Ya has cobrado',
               left: 'faltan',
               partOf: 'Adelanto de tu',
+              before: 'Además, cobraste por adelantado',
           };
 }
 
@@ -296,10 +313,11 @@ export default function Flows(props: Props) {
                     )}
                 >
                     <p className="text-sm font-medium text-muted-foreground">
+                        {/* Los gastos cuentan en el mes al que pertenecen
+                            (aunque se paguen después); los ingresos, el día
+                            en que llega el dinero. */}
                         {isExpense
-                            ? isCurrent
-                                ? 'Este mes llevas gastado'
-                                : 'Ese mes gastaste'
+                            ? `Gastos de ${monthName(month, locale, false)}`
                             : isCurrent
                               ? 'Este mes te ha entrado'
                               : 'Ese mes te entró'}
@@ -811,9 +829,9 @@ function PendingCard({
                                                 ? `Pendiente desde el ${shortDay(movement.occurred_on, locale)}`
                                                 : `Para el ${shortDay(movement.occurred_on, locale)}`}
                                         </span>
-                                        {movement.parts_paid && (
+                                        {movement.parts.length > 0 && (
                                             <span className="block text-xs text-muted-foreground">
-                                                {`${words.already} ${format.money(movement.parts_paid)} · ${words.left} ${format.money(movement.amount)}`}
+                                                {`${words.already} ${partsText(movement.parts, format.money, locale)} · ${words.left} ${format.money(movement.amount)}`}
                                             </span>
                                         )}
                                     </span>
@@ -899,6 +917,11 @@ function DoneRow({
                         {movement.part_of && (
                             <span className="block text-xs text-muted-foreground">
                                 {`${words.partOf} ${movement.part_of.concept} del ${shortDay(movement.part_of.date, locale)}`}
+                            </span>
+                        )}
+                        {movement.parts.length > 0 && (
+                            <span className="block text-xs text-muted-foreground">
+                                {`${words.before} ${partsText(movement.parts, format.money, locale)}`}
                             </span>
                         )}
                         {(otherMonth || showCategory) && (

@@ -547,6 +547,14 @@ function QuickEntry({
                     />
                 )}
                 <InputError message={errors.occurred_on} />
+                {/* Un adelanto se suele apuntar después de cobrarlo: con la
+                    fecha real cuenta en el mes en que llegó el dinero. */}
+                {partial && !isExpense && date === data.today && (
+                    <p className="rounded-lg bg-warning-soft p-2.5 text-sm text-warning">
+                        ¿Te llegó hoy? Si el adelanto llegó otro día, toca «Otro
+                        día» y pon la fecha en que lo cobraste.
+                    </p>
+                )}
             </div>
 
             {accountsForKind.length > 1 && (

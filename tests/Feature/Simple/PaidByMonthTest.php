@@ -169,7 +169,7 @@ test('the salary is completed with extras instead of being recorded twice', func
         ->where('groups.0.name', 'Nómina'));
 });
 
-test('an advance belongs to the month of its salary', function () {
+test('an advance counts in the month it arrived, linked to its salary', function () {
     $this->travelTo(CarbonImmutable::parse('2026-11-24 10:00:00', 'Europe/Madrid'));
     $salary = planned('Nómina', '2026-12-01');
 
@@ -182,10 +182,15 @@ test('an advance belongs to the month of its salary', function () {
     $this->travelTo(CarbonImmutable::parse('2026-12-02 10:00:00', 'Europe/Madrid'));
     $this->post(route('transactions.confirm', $salary), ['amount' => '1100', 'partial' => true])->assertSessionHasNoErrors();
 
-    // Las dos partes son la nómina de diciembre.
+    // Los ingresos cuentan el día en que llega el dinero: el adelanto entró
+    // en noviembre y el resto en diciembre. La nómina dice lo adelantado.
     $this->get(route('incomes.index'))->assertInertia(fn (Assert $page) => $page
-        ->where('total', '1400.00')
-        ->where('pending', '0.00'));
+        ->where('total', '1100.00')
+        ->where('pending', '0.00')
+        ->where('groups.0.movements.0.parts', [['amount' => '300.00', 'date' => '2026-11-24']]));
+    $this->get(route('incomes.index', ['month' => '2026-11']))->assertInertia(fn (Assert $page) => $page
+        ->where('total', '300.00')
+        ->where('groups.0.movements.0.part_of', ['concept' => 'Nómina', 'date' => '2026-12-01']));
 });
 
 test('paying only part of a bill leaves the rest pending, in its month', function () {
